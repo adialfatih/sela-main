@@ -110,6 +110,9 @@ label input,label select { width:100%; min-width:0; border:1px solid #bbc5d0; bo
 .timeGrid input:checked+span { background:var(--lime); border-color:var(--ink); transform:translateY(-2px); box-shadow:0 2px var(--ink) }
 .timeGrid input:focus-visible+span { outline:3px solid #527dff; outline-offset:2px }
 .timeGrid input:disabled+span { color:#626b78;background:#e4e8ed;text-decoration:line-through;cursor:not-allowed }
+/* Booked slot: same tile size, smaller time with a red label underneath. */
+.timeGrid .taken input:disabled+span { display:flex; flex-direction:column; justify-content:center; gap:0; padding-block:8.4px; text-decoration:none; font-size:.74rem; line-height:1 }
+.timeGrid .taken small { color:#d62828; font-size:.56rem; font-weight:800; letter-spacing:.02em }
 .slotChoices { border:0; padding:0; margin:16px 0 }.slotChoices legend { padding:0; font-weight:700; margin-bottom:8px }
 .payTotal { color:#fff; background:var(--ink); border:0; margin-top:14px }.payTotal b { color:var(--lime); font-variant-numeric:tabular-nums }
 .ticketSummary { border-left:5px solid var(--green) }

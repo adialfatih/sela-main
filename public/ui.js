@@ -1,4 +1,4 @@
-import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261209.3';
+import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261209.4';
 const $ = id => document.getElementById(id);
 const paths = {
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
@@ -161,15 +161,15 @@ function schedule(sport,initialCourt,initialDay,mode='book'){
       return;
     }
     if(!free.length){
-      slot.innerHTML=occupied+'<p class="info">Tidak ada slot tersedia. Pilih tanggal atau unit lain.</p>';
+      slot.innerHTML='<p class="info">Tidak ada slot tersedia. Pilih tanggal atau unit lain.</p>';
       return;
     }
     const tiles=starts.map(m=>{
-      const available=free.includes(m);
-      return '<label><input class="sr" type="radio" name="start" value="'+m+'" '+
-        (available?'':'disabled ')+(m===free[0]?'checked':'')+'><span>'+clock(m)+'</span></label>';
+      const available=free.includes(m),taken=!available&&blocked.some(b=>b.start<m+data.interval&&b.end>m);
+      return '<label'+(taken?' class="taken"':'')+'><input class="sr" type="radio" name="start" value="'+m+'" '+
+        (available?'':'disabled ')+(m===free[0]?'checked':'')+'><span>'+clock(m)+(taken?'<small>Booked</small>':'')+'</span></label>';
     }).join('');
-    slot.innerHTML=occupied+'<form id="times"><fieldset class="slotChoices"><legend>Pilih jam mulai (WIB)</legend>'+
+    slot.innerHTML='<form id="times"><fieldset class="slotChoices"><legend>Pilih jam mulai (WIB)</legend>'+
       '<div class="timeGrid">'+tiles+'</div></fieldset>'+
       '<div class="durPanel">'+
       '<div class="durRead"><div><small>Mulai</small><b id="startRead"></b></div><span class="durLink" aria-hidden="true"><i id="durChip"></i></span><div class="durEnd"><small>Selesai</small><b id="endRead"></b></div></div>'+
