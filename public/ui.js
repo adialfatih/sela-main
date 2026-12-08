@@ -1,4 +1,4 @@
-import { esc, money, clock, dateLabel, today, opt, api } from './common.js';
+import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261208.2';
 const $ = id => document.getElementById(id);
 const paths = {
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
@@ -56,6 +56,7 @@ $('search').oninput=()=>data&&cards(false);
 $('filters').onclick=e=>{const b=e.target.closest('[data-sport]');if(b && filter!==b.dataset.sport){
  filter=b.dataset.sport;
  for(const chip of $('filters').children)chip.setAttribute('aria-pressed',String(chip===b));
+ b.scrollIntoView({block:'nearest',inline:'nearest',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
  cards(false);
 }};
 $('cards').onclick=e=>{const b=e.target.closest('[data-open]');if(b)schedule(b.dataset.open)};
@@ -146,32 +147,47 @@ function schedule(sport,initialCourt,initialDay){
         (available?'':'disabled ')+(m===free[0]?'checked':'')+'><span>'+clock(m)+'</span></label>';
     }).join('');
     slot.innerHTML=occupied+'<form id="times"><fieldset class="slotChoices"><legend>Pilih jam mulai (WIB)</legend>'+
-      '<div class="timeGrid">'+tiles+'</div></fieldset><label>Jam selesai (WIB)<select name="end" id="end"></select></label>'+
-      '<div class="between info payTotal"><span id="duration"></span><b id="estimate"></b></div>'+
+      '<div class="timeGrid">'+tiles+'</div></fieldset>'+
+      '<div class="durPanel"><div class="durHead"><span>Geser untuk atur durasi</span><span id="durMax"></span></div>'+
+      '<div class="durRead"><div><small>Mulai</small><b id="startRead"></b></div><span class="durLink" aria-hidden="true"><i id="durChip"></i></span><div class="durEnd"><small>Selesai</small><b id="endRead"></b></div></div>'+
+      '<input type="range" class="durRange" id="durRange" aria-label="Durasi bermain">'+
+      '<div class="durTicks" id="durTicks" aria-hidden="true"></div>'+
+      '<div class="durFoot"><span id="duration"></span><b id="estimate"></b></div></div>'+
       '<button class="action full" type="submit">Lanjut isi data</button></form>';
-    const rate=courts.find(c=>c.id===unit).rate;
+    const rate=courts.find(c=>c.id===unit).rate,step=data.interval,range=$('durRange');
     const startTime=()=>Number($('times').elements.start.value);
+    const span=m=>{const h=Math.floor(m/60),r=m%60;return [h&&h+' jam',r&&r+' menit'].filter(Boolean).join(' ')};
+    let wanted=60;
     function estimate(){
-      const duration=Number($('end').value)-startTime();
-      $('duration').textContent='Total · '+duration+' menit';
+      const start=startTime(),duration=Number(range.value),min=Number(range.min),max=Number(range.max),end=$('endRead'),text=clock(start+duration);
+      range.style.setProperty('--p',max>min?(duration-min)/(max-min):0);
+      range.setAttribute('aria-valuetext',span(duration)+', selesai '+text+' WIB');
+      $('startRead').textContent=clock(start);
+      if(end.textContent!==text){end.textContent=text;end.classList.remove('bump');void end.offsetWidth;end.classList.add('bump')}
+      $('durChip').textContent=span(duration);
+      $('duration').textContent='Total · '+span(duration);
       $('estimate').textContent=money(rate*duration/60);
     }
     function ends(){
-      const start=startTime(),ends=[];
-      for(let m=start;m<start+240&&free.includes(m);m+=data.interval)ends.push(m+data.interval);
-      $('end').innerHTML=ends.map(m=>opt(m,clock(m))).join('');
-      $('end').value=ends.includes(start+60)?start+60:ends[0];estimate();
+      const start=startTime();let max=0;
+      for(let m=start;m<start+240&&free.includes(m);m+=step)max+=step;
+      range.min=step;range.max=max;range.step=step;range.disabled=max<=step;
+      range.value=Math.min(Math.max(wanted,step),max);
+      $('durMax').textContent='Maks. '+span(max);
+      $('durTicks').innerHTML=Array.from({length:max/step},(_,i)=>{const d=(i+1)*step;return '<span'+(d%60?'':' class="major"')+'><i></i>'+(d%60?'':'<em>'+d/60+' jam</em>')+'</span>'}).join('');
+      estimate();
     }
     ends();
-    $('times').addEventListener('change',e=>{if(e.target.name==='start')ends();else estimate()});
-    bindForm('times',async v=>details({court:unit,day,start:+v.start,end:+v.end},sport,rate));
+    $('times').addEventListener('change',e=>{if(e.target.name==='start')ends()});
+    range.addEventListener('input',()=>{wanted=Number(range.value);estimate()});
+    bindForm('times',async v=>details({court:unit,day,start:+v.start,end:+v.start+Number(range.value)},sport,rate));
    }catch(e){if(version===revision&&serial===req)slot.textContent=e.message}
  }
  $('unit').onchange=refresh;$('day').onchange=refresh;refresh();
 }
 function summary(b){return '<div class="info ticketSummary"><strong>'+esc(b.courtName || unitName(b.court))+'</strong>'+esc(dateLabel(b.day))+' · '+clock(b.start)+'–'+clock(b.end)+' WIB<br>Total <b>'+money(b.amount)+'</b></div>'}
 function details(b,sport,rate){
- show('Data pemesan','<h2>Siapa yang akan main?</h2>'+summary({...b,amount:rate*(b.end-b.start)/60})+'<form id="details"><label>Nama pemesan<input name="name" autocomplete="name" required minlength="2" maxlength="100"></label><label>Nomor WhatsApp<input name="phone" type="tel" autocomplete="tel" placeholder="08…" required></label><p class="hint">Slot akan ditahan 5 menit untuk verifikasi WhatsApp.</p><button type="submit" class="action full">Lanjut verifikasi</button></form><button id="back" class="light full">Ubah jadwal</button>',2);
+ show('Data pemesan','<h2>Siapa yang akan main?</h2>'+summary({...b,amount:rate*(b.end-b.start)/60})+'<form id="details"><label>Nama pemesan<input name="name" autocomplete="name" required minlength="2" maxlength="100"></label><label>Nomor WhatsApp<input name="phone" type="tel" autocomplete="tel" placeholder="08…" required></label><p class="hint">Slot akan ditahan 5 menit untuk verifikasi WhatsApp.</p><div class="stepNav"><button type="button" id="back" class="light iconBtn" aria-label="Ubah jadwal" title="Ubah jadwal">'+icon('left')+'</button><button type="submit" class="action">Lanjut verifikasi</button></div></form>',2);
  bindActions('back',async()=>{await load();const unit=data.courts.find(c=>c.id===b.court);if(unit)schedule(unit.sport,unit.id,b.day);else dialog.close()});
  bindForm('details',async fields=>{const order=await api('bookings',{body:{...b,...fields,expectedRate:rate}});try{keep(order.token)}catch{}receipt(order,order.token)});
 }

@@ -1,4 +1,4 @@
-import { api, clock, dateLabel, esc, money, opt, today } from './common.js';
+import { api, clock, dateLabel, esc, money, opt, today } from './common.js?v=20261208.2';
 
 const $ = id => document.getElementById(id);
 const days = ['Minggu','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'];
@@ -87,6 +87,7 @@ document.querySelector('.tabs').onclick=async event=>{
   const button=event.target.closest('[data-tab]');
   if(!button)return;
   tab=button.dataset.tab;message('');render();
+  button.scrollIntoView({block:'nearest',inline:'nearest',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
   try{await refresh()}catch(e){if(key)message(e.message,true)}
 };
 
