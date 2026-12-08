@@ -1,4 +1,4 @@
-import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261209.2';
+import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261209.3';
 const $ = id => document.getElementById(id);
 const paths = {
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
@@ -138,10 +138,11 @@ function schedule(sport,initialCourt,initialDay,mode='book'){
  let req=0;
  async function refresh(){
    const serial=++req,unit=$('unit').value,day=$('day').value,slot=$('slots');
-   slot.textContent='Memuat jadwal…';
+   if(slot.childElementCount){slot.classList.add('loading');slot.setAttribute('aria-busy','true')}else slot.textContent='Memuat jadwal…';
    try{
     const blocked=await api('schedule?court='+encodeURIComponent(unit)+'&day='+encodeURIComponent(day));
     if(version!==revision||serial!==req)return;
+    slot.classList.remove('loading');slot.removeAttribute('aria-busy');
     const starts=[],free=[];
     const midnight=Date.parse(day+'T00:00:00+07:00');
     for(let m=data.opening;m<data.closing;m+=data.interval){
@@ -202,7 +203,7 @@ function schedule(sport,initialCourt,initialDay,mode='book'){
     $('times').addEventListener('change',e=>{if(e.target.name==='start')ends()});
     range.addEventListener('input',()=>{wanted=Number(range.value);estimate()});
     bindForm('times',async v=>details({court:unit,day,start:+v.start,end:+v.start+Number(range.value)},sport,rate));
-   }catch(e){if(version===revision&&serial===req)slot.textContent=e.message}
+   }catch(e){if(version===revision&&serial===req){slot.classList.remove('loading');slot.removeAttribute('aria-busy');slot.textContent=e.message}}
  }
  $('unit').onchange=refresh;$('dayPick').onchange=e=>{$('day').value=e.target.value;refresh()};refresh();
 }
