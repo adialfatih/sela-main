@@ -1,6 +1,7 @@
 const rupiahRates = { voli: 75000, padel: 160000, badminton: 50000 };
 const uid = () => crypto.randomUUID().replaceAll("-", "");
-const phoneNumber = value => String(value ?? "").replace(/[\s()+-]/g, "").replace(/^0/, "62");
+// Accepts 08…, 62…, +62… and WhatsApp JIDs such as 62…@s.whatsapp.net.
+const phoneNumber = value => String(value ?? "").split("@")[0].replace(/\D/g, "").replace(/^0/, "62");
 const json = (data, status = 200) => Response.json(data, { status, headers: {"Cache-Control":"no-store"} });
 const PAY_MS = 15 * 60000, REVIEW_MS = 2 * 3600000, REVIEW_MIN_MS = 15 * 60000;
 const hhmm = m => [Math.floor(m/60),m%60].map(n=>String(n).padStart(2,"0")).join(".");
@@ -86,7 +87,7 @@ export async function api(request, env, catalog, ctx) {
   }
   async function notifyPayment(id, origin) {
     const b = await one(orderSelect+" WHERE b.id=?",id), qris = await qrisPath();
-    return sendWhatsApp(env, b.phone, "Halo "+b.name+", nomor WhatsApp kamu sudah terverifikasi untuk booking *"+b.id+"*.\n\n"+slotText(b)+
+    return sendWhatsApp(env, b.phone, "✅ Verifikasi berhasil! Silakan kembali ke aplikasi Sela Main untuk melanjutkan pembayaran.\n\nHalo "+b.name+", booking *"+b.id+"*:\n"+slotText(b)+
       "\n\nSilakan bayar tepat *"+rupiah(b.amount)+"* ("+rupiah(b.amount-b.code)+" + kode unik "+b.code+")"+(qris ? " dengan scan QRIS terlampir" : "")+
       " dalam 15 menit. Nominal yang persis sama memudahkan kami mencocokkan pembayaranmu.\n\nSetelah membayar, tekan *Saya sudah bayar* di halaman booking.", qris && origin+qris);
   }
@@ -102,7 +103,13 @@ export async function api(request, env, catalog, ctx) {
     let body = {};
     if (post) {
       const raw=await request.text();
-      if (waHook) requireValue(await verifyHava(request,raw,env.WA_WEBHOOK_KEY,now),403,"Tanda tangan atau timestamp gateway tidak sesuai.");
+      if (waHook && !await verifyHava(request,raw,env.WA_WEBHOOK_KEY,now)) {
+        // Unsigned or mis-signed requests are not trusted, so they never get a WhatsApp reply.
+        const ts=Number(request.headers.get("X-Sela-Timestamp"));
+        console.warn("WA webhook ditolak:",JSON.stringify({secret:!!env.WA_WEBHOOK_KEY,timestamp:Number.isFinite(ts)&&ts>0?Math.round(now/1000-ts)+" detik":"tidak ada",
+          signature:/^sha256=[0-9a-f]{64}$/.test(request.headers.get("X-Sela-Signature") || "")?"format benar, nilai tidak cocok":"tidak ada/format salah"}));
+        throw new ApiError(403,"Tanda tangan atau timestamp gateway tidak sesuai.");
+      }
       try { body = JSON.parse(raw); } catch { throw new ApiError(400,"Data JSON tidak valid."); }
       requireValue(body && typeof body==="object" && !Array.isArray(body),400,"Data tidak valid.");
     }
@@ -168,14 +175,32 @@ export async function api(request, env, catalog, ctx) {
       return json(await view(await one(orderSelect+" WHERE b.id=?",b.id)));
     }
     if (post && path==="/api/webhooks/whatsapp") {
+      if (body.sender!=="hava") console.warn("WA webhook: sender bukan hava:",String(body.sender).slice(0,20));
       requireValue(body.sender==="hava",403,"Agent WhatsApp tidak sesuai.");
-      const b=await one("SELECT * FROM bookings WHERE otp=? AND phone=? AND demo=0",String(body.text || "").trim(),phoneNumber(body.from));
-      requireValue(b,404,"Kode atau nomor pengirim tidak cocok.");
+      const from=phoneNumber(body.from), text=String(body.text ?? "").trim().toUpperCase();
+      // Every message from the verified gateway gets an answer so the customer knows what happened.
+      const reply=async (status,message,teks)=>{
+        console.warn("WA webhook:",message);
+        if (from) await background(sendWhatsApp(env,from,teks));
+        throw new ApiError(status,message);
+      };
+      if (!from || !text) await reply(400,"Data pengirim atau isi pesan tidak terbaca (field: "+Object.keys(body).join(",")+").",
+        "❌ Verifikasi gagal: pesan kamu tidak terbaca. Kirim ulang kode verifikasi persis seperti yang tampil di aplikasi Sela Main.");
+      const b=await one(orderSelect+" WHERE b.otp=? AND b.demo=0",text);
+      if (!b) await reply(404,"Kode verifikasi tidak dikenal.",
+        "❌ Verifikasi gagal: kode *"+text.slice(0,20)+"* tidak dikenali. Pastikan kode yang dikirim sama persis dengan yang tampil di aplikasi Sela Main.");
+      if (b.phone!==from) await reply(404,"Nomor pengirim tidak cocok dengan nomor booking.",
+        "❌ Verifikasi gagal: nomor WhatsApp ini berbeda dengan nomor yang diisi saat booking. Kirim kode dari nomor yang kamu daftarkan, atau buat booking baru dengan nomor ini.");
       if (b.state==="wa") {
-        if (await startPayment(b)) await background(notifyPayment(b.id,url.origin));
-        else requireValue((await one("SELECT state FROM bookings WHERE id=?",b.id)).state!=="wa",409,"Waktu verifikasi habis.");
+        if (await startPayment(b)) { await background(notifyPayment(b.id,url.origin)); return json({accepted:true}); }
+        Object.assign(b,await one("SELECT state,expires FROM bookings WHERE id=?",b.id));
       }
-      return json({accepted:true});
+      if (b.state==="booked" || (["payment","review"].includes(b.state) && b.expires>now)) {
+        await background(sendWhatsApp(env,from,"✅ Nomor ini sudah terverifikasi untuk booking *"+b.id+"*. Silakan kembali ke aplikasi Sela Main untuk melanjutkan."));
+        return json({accepted:true});
+      }
+      await reply(409,"Waktu verifikasi habis.",
+        "⌛ Verifikasi gagal: waktu verifikasi 5 menit untuk booking *"+b.id+"* sudah habis dan slot dilepas. Silakan buat booking baru di aplikasi Sela Main.");
     }
     if (post && (path==="/api/webhooks/payment" || path==="/api/admin/confirm")) {
       const b=await one("SELECT * FROM bookings WHERE id=? AND demo=0",String(body.id || ""));

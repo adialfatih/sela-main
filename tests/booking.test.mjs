@@ -203,3 +203,35 @@ test('QRIS, kode unik, konfirmasi sudah bayar, ACC dan tolak admin dengan notifi
   assert.equal(p3.state,'payment');
   assert.deepEqual((await call('admin/confirm',{id:third.id,status:'paid',amount:p3.amount},'admin-key')).data.notified,{sent:false,reason:'Sender tidak aktif'});
 });
+
+test('Webhook WhatsApp membalas hasil verifikasi: berhasil, kode salah, nomor lain, kedaluwarsa, format JID',async t=>{
+  const {DB,call,form,env}=await fixture();
+  const sent=[],realFetch=globalThis.fetch;
+  globalThis.fetch=async(url,init)=>{sent.push(JSON.parse(init.body));return Response.json({success:true})};
+  t.after(()=>{globalThis.fetch=realFetch;DB.close()});
+  env.RJS_API_KEY='rjs-key';
+  const last=()=>sent.at(-1);
+  const b=(await call('bookings',form)).data;
+
+  assert.equal((await call('webhooks/whatsapp',{from:form.phone,text:'SMV-000000000000'},'wa-key')).status,404);
+  assert.equal(last().nomor,'6281234567890');assert.match(last().teks,/tidak dikenali/);
+
+  assert.equal((await call('webhooks/whatsapp',{from:'081299990000',text:b.otp},'wa-key')).status,404);
+  assert.equal(last().nomor,'6281299990000');assert.match(last().teks,/berbeda dengan nomor/);
+
+  assert.equal((await call('webhooks/whatsapp',{from:'6281234567890@s.whatsapp.net',text:' '+b.otp.toLowerCase()+'\n'},'wa-key')).status,200);
+  assert.match(last().teks,/^✅ Verifikasi berhasil! Silakan kembali ke aplikasi/);
+  assert.equal((await call('booking',undefined,b.token)).data.state,'payment');
+
+  assert.equal((await call('webhooks/whatsapp',{from:form.phone,text:b.otp},'wa-key')).status,200);
+  assert.match(last().teks,/sudah terverifikasi/);
+
+  const late=(await call('bookings',{...form,court:'voli-2'})).data;
+  DB.prepare('UPDATE bookings SET expires=1 WHERE id=?').bind(late.id).run();
+  assert.equal((await call('webhooks/whatsapp',{from:form.phone,text:late.otp},'wa-key')).status,409);
+  assert.match(last().teks,/sudah habis/);
+
+  const count=sent.length;
+  assert.equal((await call('webhooks/whatsapp',{from:form.phone,text:b.otp},'wa-key',{'X-Sela-Signature':'sha256='+'0'.repeat(64)})).status,403);
+  assert.equal(sent.length,count);
+});
