@@ -1,4 +1,4 @@
-import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261208.2';
+import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261208.3';
 const $ = id => document.getElementById(id);
 const paths = {
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
@@ -148,15 +148,16 @@ function schedule(sport,initialCourt,initialDay){
     }).join('');
     slot.innerHTML=occupied+'<form id="times"><fieldset class="slotChoices"><legend>Pilih jam mulai (WIB)</legend>'+
       '<div class="timeGrid">'+tiles+'</div></fieldset>'+
-      '<div class="durPanel"><div class="durHead"><span>Geser untuk atur durasi</span><span id="durMax"></span></div>'+
+      '<div class="durPanel">'+
       '<div class="durRead"><div><small>Mulai</small><b id="startRead"></b></div><span class="durLink" aria-hidden="true"><i id="durChip"></i></span><div class="durEnd"><small>Selesai</small><b id="endRead"></b></div></div>'+
       '<input type="range" class="durRange" id="durRange" aria-label="Durasi bermain">'+
       '<div class="durTicks" id="durTicks" aria-hidden="true"></div>'+
-      '<div class="durFoot"><span id="duration"></span><b id="estimate"></b></div></div>'+
+      '<div class="durFoot"><b id="estimate"></b></div></div>'+
       '<button class="action full" type="submit">Lanjut isi data</button></form>';
     const rate=courts.find(c=>c.id===unit).rate,step=data.interval,range=$('durRange');
     const startTime=()=>Number($('times').elements.start.value);
     const span=m=>{const h=Math.floor(m/60),r=m%60;return [h&&h+' jam',r&&r+' menit'].filter(Boolean).join(' ')};
+    const short=m=>m<60?m+' menit':String(m/60).replace('.',',')+' jam';
     let wanted=60;
     function estimate(){
       const start=startTime(),duration=Number(range.value),min=Number(range.min),max=Number(range.max),end=$('endRead'),text=clock(start+duration);
@@ -164,8 +165,7 @@ function schedule(sport,initialCourt,initialDay){
       range.setAttribute('aria-valuetext',span(duration)+', selesai '+text+' WIB');
       $('startRead').textContent=clock(start);
       if(end.textContent!==text){end.textContent=text;end.classList.remove('bump');void end.offsetWidth;end.classList.add('bump')}
-      $('durChip').textContent=span(duration);
-      $('duration').textContent='Total · '+span(duration);
+      $('durChip').textContent=short(duration);
       $('estimate').textContent=money(rate*duration/60);
     }
     function ends(){
@@ -173,7 +173,6 @@ function schedule(sport,initialCourt,initialDay){
       for(let m=start;m<start+240&&free.includes(m);m+=step)max+=step;
       range.min=step;range.max=max;range.step=step;range.disabled=max<=step;
       range.value=Math.min(Math.max(wanted,step),max);
-      $('durMax').textContent='Maks. '+span(max);
       $('durTicks').innerHTML=Array.from({length:max/step},(_,i)=>{const d=(i+1)*step;return '<span'+(d%60?'':' class="major"')+'><i></i>'+(d%60?'':'<em>'+d/60+' jam</em>')+'</span>'}).join('');
       estimate();
     }
