@@ -9,21 +9,33 @@ const rupiah = v => "Rp"+Number(v).toLocaleString("id-ID");
 const dayText = d => new Date(d+"T12:00:00+07:00").toLocaleDateString("id-ID",{weekday:"long",day:"numeric",month:"long",year:"numeric",timeZone:"Asia/Jakarta"});
 const slotText = b => b.courtName+" · "+dayText(b.day)+" · "+hhmm(b.start)+"–"+hhmm(b.end)+" WIB";
 // Outbound WhatsApp through RJS Gateway. Never throws: callers report the result instead.
+const redact = value => String(value).replace(/\d{6,}/g, digits => digits.slice(0, 4) + "…").slice(0, 300);
+async function postWhatsApp(env, payload) {
+  const response = await fetch(env.RJS_SEND_URL || "https://rjsgateway.pstx.my.id/api/send/number", {
+    method:"POST", headers:{"Content-Type":"application/json","x-api-key":String(env.RJS_API_KEY).trim()},
+    body:JSON.stringify(payload), signal:AbortSignal.timeout(15000),
+  });
+  const raw = await response.text();
+  let result = {};
+  try { result = JSON.parse(raw); } catch {}
+  if (response.ok && result.success === true) return { sent:true };
+  // Log the gateway's whole answer (numbers masked) so a vague error can still be diagnosed.
+  console.error("RJS Gateway HTTP " + response.status + (payload.mediaUrl ? " (dengan media)" : "") + ": " + redact(raw || "(kosong)"));
+  return { sent:false, reason:String(result.message || result.error || "Gateway membalas HTTP " + response.status + ".") };
+}
 async function sendWhatsApp(env, nomor, teks, mediaUrl) {
   if (!env.RJS_API_KEY) return { sent:false, reason:"RJS_API_KEY belum diatur." };
+  const payload = { sender:(env.RJS_SENDER || "hava").trim(), nomor, teks };
   try {
-    const response = await fetch(env.RJS_SEND_URL || "https://rjsgateway.pstx.my.id/api/send/number", {
-      method:"POST", headers:{"Content-Type":"application/json","x-api-key":env.RJS_API_KEY},
-      body:JSON.stringify({ sender:env.RJS_SENDER || "hava", nomor, teks, ...(mediaUrl && {mediaUrl}) }),
-      signal:AbortSignal.timeout(10000),
-    });
-    const result = await response.json().catch(() => ({}));
-    if (response.ok && result.success === true) return { sent:true };
-    const reason = String(result.message || "Gateway membalas HTTP "+response.status+".");
-    console.error("RJS Gateway:", reason);
-    return { sent:false, reason };
+    if (mediaUrl) {
+      const withMedia = await postWhatsApp(env, { ...payload, mediaUrl });
+      if (withMedia.sent) return withMedia;
+      // The text still matters more than the picture: retry once with the QRIS link in the message.
+      return await postWhatsApp(env, { ...payload, teks: teks + "\n\nQRIS: " + mediaUrl });
+    }
+    return await postWhatsApp(env, payload);
   } catch (error) {
-    console.error("RJS Gateway:", error.message);
+    console.error("RJS Gateway tidak dapat dihubungi:", error.message);
     return { sent:false, reason:"Gateway tidak dapat dihubungi." };
   }
 }
@@ -67,6 +79,11 @@ export async function api(request, env, catalog, ctx) {
     WHERE court=? AND demo=? AND ${appliesOn("requested_day")}`;
   const orderSelect = "SELECT b.*, c.name AS courtName FROM bookings b JOIN courts c ON c.id=b.court";
   const qrisPath = async () => { const row = await one("SELECT updated FROM settings WHERE key='qris'"); return row ? "/api/qris?v="+row.updated : null; };
+  // File-like URL for gateways that only fetch media whose path ends in an image extension.
+  const qrisFile = async () => {
+    const row = await one("SELECT updated, json_extract(value,'$.type') AS type FROM settings WHERE key='qris'");
+    return row ? "/api/qris/"+row.updated+"."+({"image/jpeg":"jpg","image/webp":"webp"}[row.type] || "png") : null;
+  };
   async function view(b) {
     const state = visible(b);
     return { id:b.id, court:b.court, courtName:b.courtName, day:b.day, start:b.start, end:b.end, amount:b.amount, expires:b.expires, state,
@@ -86,7 +103,7 @@ export async function api(request, env, catalog, ctx) {
     return (await run("UPDATE bookings SET state='payment',expires=?,code=?,amount=amount+? WHERE id=? AND state='wa' AND expires>?",now+PAY_MS,code,code,b.id,now)).meta.changes;
   }
   async function notifyPayment(id, origin) {
-    const b = await one(orderSelect+" WHERE b.id=?",id), qris = await qrisPath();
+    const b = await one(orderSelect+" WHERE b.id=?",id), qris = await qrisFile();
     return sendWhatsApp(env, b.phone, "✅ Verifikasi berhasil! Silakan kembali ke aplikasi Sela Main untuk melanjutkan pembayaran.\n\nHalo "+b.name+", booking *"+b.id+"*:\n"+slotText(b)+
       "\n\nSilakan bayar tepat *"+rupiah(b.amount)+"* ("+rupiah(b.amount-b.code)+" + kode unik "+b.code+")"+(qris ? " dengan scan QRIS terlampir" : "")+
       " dalam 15 menit. Nominal yang persis sama memudahkan kami mencocokkan pembayaranmu.\n\nSetelah membayar, tekan *Saya sudah bayar* di halaman booking.", qris && origin+qris);
@@ -243,7 +260,7 @@ export async function api(request, env, catalog, ctx) {
         JSON.stringify({type:match[1],data:match[2]}),now);
       return json({qris:await qrisPath()});
     }
-    if (!post && path==="/api/qris") {
+    if (!post && (path==="/api/qris" || /^\/api\/qris\/\d+\.(png|jpg|webp)$/.test(path))) {
       const row=await one("SELECT value FROM settings WHERE key='qris'");
       requireValue(row,404,"QRIS belum diunggah.");
       const {type,data}=JSON.parse(row.value);

@@ -176,7 +176,7 @@ test('QRIS, kode unik, konfirmasi sudah bayar, ACC dan tolak admin dengan notifi
   assert.equal(p1.qris,qris);assert.notEqual(p1.amount,p2.amount);
   assert.equal(sent.length,2);
   assert.deepEqual([sent[0].url,sent[0].headers['x-api-key'],sent[0].body.sender,sent[0].body.nomor],['https://rjsgateway.pstx.my.id/api/send/number','rjs-key','hava','6281234567890']);
-  assert.equal(sent[0].body.mediaUrl,'http://booking.test'+qris);assert.ok(sent[0].body.teks.includes(p1.amount.toLocaleString('id-ID')));
+  assert.match(sent[0].body.mediaUrl,/^http:\/\/booking\.test\/api\/qris\/\d+\.png$/);assert.equal((await app(new Request(sent[0].body.mediaUrl),env)).headers.get('Content-Type'),'image/png');assert.ok(sent[0].body.teks.includes(p1.amount.toLocaleString('id-ID')));
 
   assert.equal((await call('booking/paid',{},first.token)).data.state,'review');
   assert.equal((await call('booking/paid',{},first.token)).status,200);
