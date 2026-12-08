@@ -1,13 +1,22 @@
 import test from 'node:test';
+import {createHmac} from 'node:crypto';
 import assert from 'node:assert/strict';
 import { app,connect } from '../server/local.mjs';
 
 async function fixture(demo=false){
   const DB=connect(':memory:');
   const env={DB,BOOKING_DEMO:demo?'1':'0',WA_NUMBER:'6281234567890',WA_WEBHOOK_KEY:'wa-key',PAYMENT_WEBHOOK_KEY:'pay-key',PAYMENT_INSTRUCTIONS:'Transfer sesuai tagihan.',ADMIN_KEY:'admin-key'};
-  async function call(path,body,token){
+  async function call(path,body,token,overrides={}){
+    const headers=token?{Authorization:'Bearer '+token}:{};
+    if(path==='webhooks/whatsapp' && token==='wa-key'){
+      body={sender:'hava',...body};
+      const ts=String(Math.floor(Date.now()/1000));
+      headers['X-Sela-Timestamp']=ts;
+      headers['X-Sela-Signature']='sha256='+createHmac('sha256',token).update(ts+'.'+JSON.stringify(body)).digest('hex');
+      delete headers.Authorization;
+    }
     const request = new Request('http://booking.test/api/'+path,{
-      method:body?'POST':'GET',headers:{...(token&&{Authorization:'Bearer '+token})},...(body&&{body:JSON.stringify(body)})
+      method:body?'POST':'GET',headers:{...headers,...overrides},...(body&&{body:JSON.stringify(body)})
     });
     const res=await app(request,env);
     return {status:res.status,data:await res.json()};
@@ -35,6 +44,9 @@ test('Verifikasi pengirim, otorisasi, pembayaran idempoten, isolasi mode demo',a
   const b=(await call('bookings',form)).data;
   const wa={from:form.phone,text:b.otp},pay={id:b.id,amount:b.amount,reference:'bank01',status:'paid'};
   assert.equal((await call('webhooks/whatsapp',wa)).status,403);
+  assert.equal((await call('webhooks/whatsapp',{...wa,sender:'sirumah'},'wa-key')).status,403);
+  assert.equal((await call('webhooks/whatsapp',wa,'wa-key',{'X-Sela-Signature':'sha256='+'0'.repeat(64)})).status,403);
+  assert.equal((await call('webhooks/whatsapp',wa,'wa-key',{'X-Sela-Timestamp':'1000000000'})).status,403);
   assert.equal((await call('demo/whatsapp',{},b.token)).status,403);
   assert.equal((await call('webhooks/whatsapp',{...wa,from:'081299990000'},'wa-key')).status,404);
   assert.equal((await call('webhooks/payment',pay,'pay-key')).status,409);

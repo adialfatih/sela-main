@@ -15,6 +15,16 @@ async function authorized(request, secret) {
   const left = new Uint8Array(a), right = new Uint8Array(b);
   return left.reduce((diff, n, i) => diff | (n ^ right[i]), 0) === 0;
 }
+async function verifyHava(request, raw, secret, now) {
+  const ts=request.headers.get("X-Sela-Timestamp") || "";
+  const signature=request.headers.get("X-Sela-Signature") || "";
+  if (!secret || !/^\d{10}$/.test(ts) || Math.abs(now/1000-Number(ts))>300 ||
+      !/^sha256=[0-9a-f]{64}$/.test(signature)) return false;
+  const encoder=new TextEncoder();
+  const key=await crypto.subtle.importKey("raw",encoder.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["verify"]);
+  const bytes=Uint8Array.from(signature.slice(7).match(/../g),hex=>parseInt(hex,16));
+  return crypto.subtle.verify("HMAC",key,bytes,encoder.encode(ts+"."+raw));
+}
 export async function api(request, env, catalog) {
   const url = new URL(request.url), path = url.pathname, db = env.DB;
   const now = Date.now(), demo = env.BOOKING_DEMO === "1";
@@ -43,10 +53,13 @@ export async function api(request, env, catalog) {
     const post = request.method === "POST";
     requireValue(post || request.method === "GET",405,"Metode tidak tersedia.");
     if (path.startsWith("/api/admin/")) requireValue(await authorized(request,env.ADMIN_KEY),403,"Kunci admin tidak sesuai atau belum dikonfigurasi.");
-    if (path.startsWith("/api/webhooks/")) requireValue(await authorized(request,path.endsWith("/whatsapp") ? env.WA_WEBHOOK_KEY : env.PAYMENT_WEBHOOK_KEY),403,"Kredensial webhook tidak sesuai.");
+    const waHook=path==="/api/webhooks/whatsapp";
+    if (path==="/api/webhooks/payment") requireValue(await authorized(request,env.PAYMENT_WEBHOOK_KEY),403,"Kredensial webhook tidak sesuai.");
     let body = {};
     if (post) {
-      try { body = await request.json(); } catch { throw new ApiError(400,"Data JSON tidak valid."); }
+      const raw=await request.text();
+      if (waHook) requireValue(await verifyHava(request,raw,env.WA_WEBHOOK_KEY,now),403,"Tanda tangan atau timestamp gateway tidak sesuai.");
+      try { body = JSON.parse(raw); } catch { throw new ApiError(400,"Data JSON tidak valid."); }
       requireValue(body && typeof body==="object" && !Array.isArray(body),400,"Data tidak valid.");
     }
     if (!post && (path === "/api/catalog" || path === "/api/admin/manage")) {
@@ -102,6 +115,7 @@ export async function api(request, env, catalog) {
       return json(view(await one(orderSelect+" WHERE b.id=?",b.id)));
     }
     if (post && path==="/api/webhooks/whatsapp") {
+      requireValue(body.sender==="hava",403,"Agent WhatsApp tidak sesuai.");
       const b=await one("SELECT * FROM bookings WHERE otp=? AND phone=? AND demo=0",String(body.text || "").trim(),phoneNumber(body.from));
       requireValue(b,404,"Kode atau nomor pengirim tidak cocok.");
       if (b.state==="wa") {

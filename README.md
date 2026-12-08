@@ -23,7 +23,9 @@ Tarif awal per jam adalah Rp75.000 untuk voli, Rp160.000 untuk padel dan Rp50.00
 
 ## Kontrak gateway
 
-Seluruh panggilan POST mengirim JSON. Gateway meneruskan pesan WhatsApp masuk yang telah diperiksa ke `POST /api/webhooks/whatsapp` dengan header `Authorization: Bearer <WA_WEBHOOK_KEY>` dan data `{"from":"6281234567890","text":"<kode persis dari pemesan>"}`. Nomor harus merupakan pengirim pesan yang dilaporkan gateway. Kode dan nomor harus cocok dalam waktu lima menit. Status menjadi payment dan masa bayar dimulai selama sepuluh menit.
+Untuk pesan masuk, gunakan kartu agent dengan sender `hava` di RJS Gateway. Isi URL HTTPS Worker diikuti `/api/webhooks/whatsapp`, prefix `X-Sela`, dan filter `^SMV-[A-F0-9]{12}$`. Nonaktifkan penerusan LID saja. Gunakan secret baru khusus Hava dan isi nilai yang sama pada Worker sebagai WA_WEBHOOK_KEY. WA_NUMBER adalah nomor WhatsApp yang terhubung ke Hava, format internasional tanpa plus.
+
+Gateway mengirim JSON dengan sender, from dan text. Worker memeriksa X-Sela-Timestamp (Unix detik, toleransi 5 menit) dan X-Sela-Signature (`sha256=<hex HMAC-SHA256(secret, timestamp + "." + rawBody)>`) sebelum membaca JSON. Kode dan nomor pemesan harus cocok sebelum waktu verifikasi berakhir. Setelah itu status menjadi payment dan masa bayar sepuluh menit dimulai. Pengiriman ulang tidak memperpanjang masa bayar.
 
 Pelanggan melihat total dan petunjuk transfer setelah terverifikasi. Admin dapat memeriksa mutasi masuk lalu mengonfirmasi dari panel. Alternatifnya, adapter penyedia pembayaran memverifikasi notifikasi sesuai kontrak penyedia dan mengirim `POST /api/webhooks/payment` dengan header `Authorization: Bearer <PAYMENT_WEBHOOK_KEY>` serta data `{"id":"<kode booking>","status":"paid","amount":75000,"reference":"<ID transaksi unik>"}`. Jumlah menggunakan rupiah. Respons 200 berarti diproses atau sudah diterima. Verifikasi jumlah dan referensi dilakukan di server. Integrasi ini belum membuat invoice di penyedia tertentu.
 
