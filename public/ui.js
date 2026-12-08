@@ -1,4 +1,4 @@
-import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261208.5';
+import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261209.1';
 const $ = id => document.getElementById(id);
 const paths = {
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
@@ -34,6 +34,9 @@ function bindForm(id,handler){
 function bindActions(id,fn){$(id).onclick=async e=>{const btn=e.currentTarget;btn.disabled=true;try{await fn()}catch(error){if(btn.isConnected)warn(error.message)}finally{btn.disabled=false}}}
 function saved(){try{return JSON.parse(localStorage.getItem('sela-bookings')||'[]')}catch{return []}}
 function keep(token){const list=[token,...saved().filter(t=>t!==token)];localStorage.setItem('sela-bookings',JSON.stringify(list))}
+// Backup for the server's device cookie: one active booking per play date per device.
+function deviceId(){try{return localStorage.getItem('sela-device')||undefined}catch{}}
+function keepDevice(id){try{if(id)localStorage.setItem('sela-device',id)}catch{}}
 function unitName(id){return data?.courts.find(c=>c.id===id)?.name||id}
 function activeSports(){return data.sports.filter(s=>data.courts.some(c=>c.sport===s.id))}
 function cards(updateFilters=true){
@@ -115,12 +118,12 @@ arena.addEventListener('pointerleave',()=>{arena.style.removeProperty('--px');ar
 $('close').onclick=()=>dialog.close();
 dialog.onclose=()=>{clearInterval(poll);revision++};
 dialog.onclick=e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()}};
-$('guide').onclick=()=>show('Panduan','<h2>Cara booking</h2><ol><li><p>Pilih unit, tanggal, dan jam bermain hingga 4 jam.</p></li><li><p>Isi nama dan nomor WhatsApp, lalu kirim kode dari nomor tersebut dalam 5 menit.</p></li><li><p>Scan QRIS dan bayar tepat sesuai nominal (termasuk kode unik) dalam 15 menit, lalu tekan Saya sudah bayar.</p></li><li><p>Admin mencocokkan pembayaran dan mengirim konfirmasi ke WhatsApp. Booking tersimpan di Booking saya.</p></li></ol>');
+$('guide').onclick=()=>show('Panduan','<h2>Cara booking</h2><ol><li><p>Pilih unit, tanggal (hari ini sampai 6 hari ke depan), dan jam bermain hingga 4 jam. Satu nomor dan satu perangkat hanya bisa booking sekali per tanggal.</p></li><li><p>Isi nama dan nomor WhatsApp, lalu kirim kode dari nomor tersebut dalam 5 menit.</p></li><li><p>Scan QRIS dan bayar tepat sesuai nominal (termasuk kode unik) dalam 15 menit, lalu tekan Saya sudah bayar.</p></li><li><p>Admin mencocokkan pembayaran dan mengirim konfirmasi ke WhatsApp. Booking tersimpan di Booking saya.</p></li></ol>');
 $('footGuide').onclick=()=>$('guide').click();
 function schedule(sport,initialCourt,initialDay,mode='book'){
  const courts=data.courts.filter(c=>c.sport===sport),s=data.sports.find(s=>s.id===sport);
- const version=show('Jadwal lapangan','<h2>'+esc(s.name)+'</h2><div class="pair"><label>Unit lapangan<select id="unit">'+courts.map(c=>opt(c.id,c.name)).join('')+'</select></label><label>Tanggal main<input type="date" id="day" min="'+today()+'"></label></div><div id="slots" aria-live="polite"></div>',mode==='view'?undefined:1);
- $('unit').value=initialCourt||courts[0].id;$('day').value=initialDay||today();
+ const version=show('Jadwal lapangan','<h2>'+esc(s.name)+'</h2><div class="pair"><label>Unit lapangan<select id="unit">'+courts.map(c=>opt(c.id,c.name)).join('')+'</select></label><label>Tanggal main<input type="date" id="day" min="'+today()+'" max="'+esc(data.lastDay||'')+'"></label></div><div id="slots" aria-live="polite"></div>',mode==='view'?undefined:1);
+ $('unit').value=initialCourt||courts[0].id;$('day').value=initialDay&&(!data.lastDay||initialDay<=data.lastDay)?initialDay:today();
  let req=0;
  async function refresh(){
    const serial=++req,unit=$('unit').value,day=$('day').value,slot=$('slots');
@@ -194,9 +197,9 @@ function schedule(sport,initialCourt,initialDay,mode='book'){
 }
 function summary(b){return '<div class="info ticketSummary"><strong>'+esc(b.courtName || unitName(b.court))+'</strong>'+esc(dateLabel(b.day))+' · '+clock(b.start)+'–'+clock(b.end)+' WIB<br>Total <b>'+money(b.amount)+'</b></div>'}
 function details(b,sport,rate){
- show('Data pemesan','<h2>Siapa yang akan main?</h2>'+summary({...b,amount:rate*(b.end-b.start)/60})+'<form id="details"><label>Nama pemesan<input name="name" autocomplete="name" required minlength="2" maxlength="100"></label><label>Nomor WhatsApp<input name="phone" type="tel" autocomplete="tel" placeholder="08…" required></label><p class="hint">Slot akan ditahan 5 menit untuk verifikasi WhatsApp.</p><div class="stepNav"><button type="button" id="back" class="light iconBtn" aria-label="Ubah jadwal" title="Ubah jadwal">'+icon('left')+'</button><button type="submit" class="action">Lanjut verifikasi</button></div></form>',2);
+ show('Data pemesan','<h2>Siapa yang akan main?</h2>'+summary({...b,amount:rate*(b.end-b.start)/60})+'<form id="details"><label>Nama pemesan<input name="name" autocomplete="name" required minlength="2" maxlength="100"></label><label>Nomor WhatsApp<input name="phone" type="tel" autocomplete="tel" placeholder="08…" required></label><p class="hint">Slot akan ditahan 5 menit untuk verifikasi WhatsApp. Satu nomor dan satu perangkat hanya bisa booking sekali per tanggal main.</p><div class="stepNav"><button type="button" id="back" class="light iconBtn" aria-label="Ubah jadwal" title="Ubah jadwal">'+icon('left')+'</button><button type="submit" class="action">Lanjut verifikasi</button></div></form>',2);
  bindActions('back',async()=>{await load();const unit=data.courts.find(c=>c.id===b.court);if(unit)schedule(unit.sport,unit.id,b.day);else dialog.close()});
- bindForm('details',async fields=>{const order=await api('bookings',{body:{...b,...fields,expectedRate:rate}});try{keep(order.token)}catch{}receipt(order,order.token)});
+ bindForm('details',async fields=>{const order=await api('bookings',{body:{...b,...fields,expectedRate:rate,device:deviceId()}});keepDevice(order.device);try{keep(order.token)}catch{}receipt(order,order.token)});
 }
 const states={wa:'Menunggu WhatsApp',payment:'Menunggu pembayaran',review:'Pembayaran dicek',booked:'Dibooking',rejected:'Pembayaran ditolak',expired:'Kedaluwarsa'};
 function amountMarkup(b){const text=money(b.amount);return b.code&&b.price%1000===0?esc(text.slice(0,-3))+'<span>'+esc(text.slice(-3))+'</span>':esc(text)}

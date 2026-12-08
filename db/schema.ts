@@ -11,7 +11,10 @@ export const bookings = sqliteTable("bookings", {
   amount: integer().notNull(), reference: text().unique(), demo: integer().notNull(),
   // Unique code (Rp1–999) included in amount once WhatsApp is verified; note holds the rejection reason.
   code: integer().notNull().default(0), note: text(),
-}, (t) => [index("schedule_idx").on(t.court, t.day, t.start)]);
+  // Random browser ID: with phone, limits each customer to one active booking per play date.
+  device: text(),
+}, (t) => [index("schedule_idx").on(t.court, t.day, t.start), index("bookings_day_phone").on(t.day, t.phone),
+  index("bookings_day_device").on(t.day, t.device)]);
 
 export const courtBlocks = sqliteTable("court_blocks", {
   id: text().primaryKey(),

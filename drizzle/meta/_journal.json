@@ -22,6 +22,13 @@
       "when": 1796745094645,
       "tag": "0002_qris_review",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796800000000,
+      "tag": "0003_daily_limit",
+      "breakpoints": true
     }
   ]
 }

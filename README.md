@@ -48,7 +48,7 @@ Waktu habis melepaskan slot. Untuk pembayaran yang baru diketahui setelah batas 
 
 ## Verifikasi dan build
 
-Jalankan `npm test` untuk pengujian API dan `npm run build` untuk menghasilkan Worker ES module dan migrasi D1 di dist. Pada Sites, gunakan binding D1 bernama DB dan konfigurasi runtime dari bagian transaksi riil. Set BOOKING_DEMO=1 hanya untuk pratinjau simulasi. Jadwal demo terpisah dari jadwal riil. Untuk webhook pada hosting privat, akses layanan hosting juga diperlukan. Situs lokal dapat dijalankan langsung tanpa build.
+Jalankan `npm test` untuk pengujian API dan `npm run build` untuk menghasilkan Worker ES module dan migrasi D1 di dist. Pada Sites, gunakan binding D1 bernama DB dan konfigurasi runtime dari bagian transaksi riil. Set BOOKING_DEMO=1 hanya untuk pratinjau simulasi. BOOKING_DAYS (bawaan 7) mengatur jumlah tanggal yang bisa dipesan mulai hari ini. Setiap nomor WhatsApp dan perangkat (cookie `sm_device`) hanya boleh punya satu booking aktif per tanggal main; `POST /api/bookings` mengembalikan 409 bila batas ini terlampaui. Jadwal demo terpisah dari jadwal riil. Untuk webhook pada hosting privat, akses layanan hosting juga diperlukan. Situs lokal dapat dijalankan langsung tanpa build.
 
 ## Cloudflare Workers untuk uji HTTPS
 

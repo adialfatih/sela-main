@@ -25,16 +25,18 @@ async function fixture(demo=false){
   assert.equal(catalog.data.courts.length,4);
   const day=new Date(Date.now()+2*86400000).toISOString().slice(0,10);
   const form={day,court:'voli-1',start:600,end:660,name:'Contoh',phone:'081234567890'};
-  return {DB,call,form,env};
+  // Another customer: one active booking per play date per number/device.
+  let n=0;const who=()=>({phone:'0813'+(10000000+ ++n)});
+  return {DB,call,form,env,who};
 }
 test('Permintaan bertabrakan, unit independen, akhir interval, batas durasi, privasi',async t=>{
-  const {call,form,DB}=await fixture();t.after(()=>DB.close());
+  const {call,form,DB,who}=await fixture();t.after(()=>DB.close());
   const parallel=await Promise.all([call('bookings',form),call('bookings',{...form,start:630,end:690})]);
   assert.deepEqual(parallel.map(r=>r.status).sort(),[201,409]);
   const booked=parallel.find(r=>r.status===201).data;
-  assert.equal((await call('bookings',{...form,court:'voli-2'})).status,201);
-  assert.equal((await call('bookings',{...form,start:booked.end,end:booked.end+240})).status,201);
-  assert.equal((await call('bookings',{...form,start:900,end:1170})).status,400);
+  assert.equal((await call('bookings',{...form,court:'voli-2',...who()})).status,201);
+  assert.equal((await call('bookings',{...form,start:booked.end,end:booked.end+240,...who()})).status,201);
+  assert.equal((await call('bookings',{...form,start:900,end:1170,...who()})).status,400);
   const schedule=await call('schedule?court=voli-1&day='+form.day);
   assert.deepEqual(Object.keys(schedule.data[0]).sort(),['end','start','status']);
   assert.equal(schedule.data[0].status,'held');
@@ -93,7 +95,7 @@ function nextMonday() {
 function after(day,n) { return new Date(Date.parse(day)+n*86400000).toISOString().slice(0,10); }
 
 test('Admin mengedit unit dan membuka kembali unit nonaktif dengan riwayat serta harga booking terjaga',async t=>{
-  const {DB,call,form}=await fixture(true);t.after(()=>DB.close());
+  const {DB,call,form,who}=await fixture(true);t.after(()=>DB.close());
   const booked=(await call('bookings',form)).data;
   const changes={id:form.court,name:'Voli Utama',sport:'voli',rate:90000,active:false};
   assert.equal((await call('admin/manage')).status,403);
@@ -108,11 +110,12 @@ test('Admin mengedit unit dan membuka kembali unit nonaktif dengan riwayat serta
   assert.equal(receipt.courtName,changes.name);assert.equal(receipt.price,75000);
   assert.equal((await call('demo/payment',{},booked.token)).data.state,'booked');
   assert.equal((await call('admin/courts/update',{...changes,active:true},'admin-key')).status,200);
-  assert.equal((await call('bookings',{...form,start:660,end:720})).data.amount,90000);
+  assert.equal((await call('bookings',{...form,start:660,end:720,...who()})).data.amount,90000);
 });
 
 test('Blok Senin Rabu Kamis hanya berlaku pada unit dan rentang tanggal terpilih',async t=>{
-  const {DB,call,form}=await fixture();t.after(()=>DB.close());
+  const {DB,call,form,env,who}=await fixture();t.after(()=>DB.close());
+  env.BOOKING_DAYS='30';
   const monday=nextMonday();
   const rule={court:form.court,start:600,end:660,firstDay:monday,lastDay:after(monday,10),weekly:true,weekdays:[1,3,4]};
   assert.equal((await call('admin/blocks',rule)).status,403);
@@ -122,17 +125,18 @@ test('Blok Senin Rabu Kamis hanya berlaku pada unit dan rentang tanggal terpilih
     const date=after(monday,n);
     const schedule=await call('schedule?court='+rule.court+'&day='+date);
     assert.deepEqual(schedule.data,occupied?[{start:600,end:660,status:'blocked'}]:[]);
-    assert.equal((await call('bookings',{...form,day:date})).status,occupied?409:201);
+    assert.equal((await call('bookings',{...form,day:date,...who()})).status,occupied?409:201);
   }
-  assert.equal((await call('bookings',{...form,day:monday,start:660,end:720})).status,201);
-  assert.equal((await call('bookings',{...form,day:monday,court:'voli-2'})).status,201);
+  assert.equal((await call('bookings',{...form,day:monday,start:660,end:720,...who()})).status,201);
+  assert.equal((await call('bookings',{...form,day:monday,court:'voli-2',...who()})).status,201);
   const [saved]=(await call('admin/manage',undefined,'admin-key')).data.blocks;
   assert.equal((await call('admin/blocks/remove',{id:saved.id})).status,403);
   assert.equal((await call('admin/blocks/remove',{id:saved.id},'admin-key')).status,200);
-  assert.equal((await call('bookings',{...form,day:monday})).status,201);
+  assert.equal((await call('bookings',{...form,day:monday,...who()})).status,201);
 });
 test('Konflik booking dan blok diperiksa juga ketika membuat jadwal mingguan tanpa batas akhir',async t=>{
-  const {DB,call,form}=await fixture();t.after(()=>DB.close());
+  const {DB,call,form,env}=await fixture();t.after(()=>DB.close());
+  env.BOOKING_DAYS='120';
   const monday=nextMonday();
   const base={court:form.court,start:540,end:900,firstDay:monday,weekly:true,weekdays:[1,3,4]};
   const reserve=rule=>call('admin/blocks',{...base,...rule},'admin-key');
@@ -157,7 +161,7 @@ test('Booking dan blok bersamaan hanya mengalokasikan slot satu kali',async t=>{
 });
 
 test('QRIS, kode unik, konfirmasi sudah bayar, ACC dan tolak admin dengan notifikasi WhatsApp',async t=>{
-  const {DB,call,form,env}=await fixture();
+  const {DB,call,form,env,who}=await fixture();
   const sent=[],realFetch=globalThis.fetch;
   globalThis.fetch=async(url,init)=>{sent.push({url,headers:init.headers,body:JSON.parse(init.body)});return Response.json({success:true,message:'ok'})};
   t.after(()=>{globalThis.fetch=realFetch;DB.close()});
@@ -170,8 +174,8 @@ test('QRIS, kode unik, konfirmasi sudah bayar, ACC dan tolak admin dengan notifi
   const image=await app(new Request('http://booking.test'+qris),env);
   assert.equal(image.headers.get('Content-Type'),'image/png');assert.equal(Buffer.from(await image.arrayBuffer()).toString(),'qris-image');
 
-  const first=(await call('bookings',form)).data,second=(await call('bookings',{...form,court:'voli-2'})).data;
-  for(const b of [first,second])assert.equal((await call('webhooks/whatsapp',{from:form.phone,text:b.otp},'wa-key')).status,200);
+  const other=who(),first=(await call('bookings',form)).data,second=(await call('bookings',{...form,court:'voli-2',...other})).data;
+  for(const [b,from] of [[first,form.phone],[second,other.phone]])assert.equal((await call('webhooks/whatsapp',{from,text:b.otp},'wa-key')).status,200);
   const [p1,p2]=await Promise.all([first,second].map(async b=>(await call('booking',undefined,b.token)).data));
   assert.equal(p1.qris,qris);assert.notEqual(p1.amount,p2.amount);
   assert.equal(sent.length,2);
@@ -194,18 +198,18 @@ test('QRIS, kode unik, konfirmasi sudah bayar, ACC dan tolak admin dengan notifi
   assert.deepEqual([rejected.state,rejected.note],['rejected','Dana belum masuk']);
   assert.ok(sent[3].body.teks.includes('Dana belum masuk'));
   assert.equal((await call('admin/reject',{id:second.id,reason:'Lagi'},'admin-key')).status,409);
-  assert.equal((await call('bookings',{...form,court:'voli-2'})).status,201);
+  assert.equal((await call('bookings',{...form,court:'voli-2',...other})).status,201);
 
   globalThis.fetch=async()=>Response.json({success:false,message:'Sender tidak aktif'},{status:400});
-  const third=(await call('bookings',{...form,court:'padel-1'})).data;
-  await call('webhooks/whatsapp',{from:form.phone,text:third.otp},'wa-key');
+  const third=(await call('bookings',{...form,court:'padel-1',...(other.phone='081399990001',other)})).data;
+  await call('webhooks/whatsapp',{from:other.phone,text:third.otp},'wa-key');
   const p3=(await call('booking',undefined,third.token)).data;
   assert.equal(p3.state,'payment');
   assert.deepEqual((await call('admin/confirm',{id:third.id,status:'paid',amount:p3.amount},'admin-key')).data.notified,{sent:false,reason:'Sender tidak aktif'});
 });
 
 test('Webhook WhatsApp membalas hasil verifikasi: berhasil, kode salah, nomor lain, kedaluwarsa, format JID',async t=>{
-  const {DB,call,form,env}=await fixture();
+  const {DB,call,form,env,who}=await fixture();
   const sent=[],realFetch=globalThis.fetch;
   globalThis.fetch=async(url,init)=>{sent.push(JSON.parse(init.body));return Response.json({success:true})};
   t.after(()=>{globalThis.fetch=realFetch;DB.close()});
@@ -226,12 +230,42 @@ test('Webhook WhatsApp membalas hasil verifikasi: berhasil, kode salah, nomor la
   assert.equal((await call('webhooks/whatsapp',{from:form.phone,text:b.otp},'wa-key')).status,200);
   assert.match(last().teks,/sudah terverifikasi/);
 
-  const late=(await call('bookings',{...form,court:'voli-2'})).data;
+  const lateForm={...form,court:'voli-2',...who()},late=(await call('bookings',lateForm)).data;
   DB.prepare('UPDATE bookings SET expires=1 WHERE id=?').bind(late.id).run();
-  assert.equal((await call('webhooks/whatsapp',{from:form.phone,text:late.otp},'wa-key')).status,409);
+  assert.equal((await call('webhooks/whatsapp',{from:lateForm.phone,text:late.otp},'wa-key')).status,409);
   assert.match(last().teks,/sudah habis/);
 
   const count=sent.length;
   assert.equal((await call('webhooks/whatsapp',{from:form.phone,text:b.otp},'wa-key',{'X-Sela-Signature':'sha256='+'0'.repeat(64)})).status,403);
   assert.equal(sent.length,count);
+});
+
+test('Satu booking per tanggal main untuk tiap nomor dan perangkat, tanggal maksimal 7 hari',async t=>{
+  const {DB,call,form,env,who}=await fixture();t.after(()=>DB.close());
+  const raw=(body,headers={})=>app(new Request('http://booking.test/api/bookings',{method:'POST',headers,body:JSON.stringify(body)}),env);
+  const catalog=(await call('catalog')).data;
+  assert.equal(catalog.lastDay,new Date(Date.parse(catalog.today)+6*86400000).toISOString().slice(0,10));
+  assert.equal((await call('bookings',{...form,day:catalog.lastDay,...who()})).status,201);
+  assert.equal((await call('bookings',{...form,day:new Date(Date.parse(catalog.lastDay)+86400000).toISOString().slice(0,10),...who()})).status,400);
+  assert.equal((await call('schedule?court=voli-1&day='+new Date(Date.parse(catalog.lastDay)+86400000).toISOString().slice(0,10))).status,400);
+
+  // Same number: other court or time on the same date is refused, another date is allowed.
+  const first=await raw(form);
+  assert.equal(first.status,201);
+  const cookie=first.headers.get('Set-Cookie');
+  assert.match(cookie,/^sm_device=[a-f0-9]{32}; Path=\/api\/; Max-Age=31536000; HttpOnly/);
+  const {device}=await first.json();
+  const again=await call('bookings',{...form,court:'padel-1',start:900,end:960});
+  assert.equal(again.status,409);assert.match(again.data.error,/Satu booking per hari/);
+  const nextDay=new Date(Date.parse(form.day)+86400000).toISOString().slice(0,10);
+  assert.equal((await call('bookings',{...form,day:nextDay})).status,201);
+
+  // Same device with another number: refused by cookie and by the localStorage copy.
+  assert.equal((await raw({...form,court:'voli-2',...who()},{Cookie:cookie.split(';')[0]})).status,409);
+  assert.equal((await raw({...form,court:'voli-2',...who(),device})).status,409);
+  assert.equal((await raw({...form,court:'voli-2',...who(),device:'f'.repeat(32)})).status,201);
+
+  // Expired or rejected bookings free the date again.
+  DB.prepare("UPDATE bookings SET state='rejected' WHERE device=?").bind(device).run();
+  assert.equal((await raw({...form,court:'badminton-1',...who()},{Cookie:cookie.split(';')[0]})).status,201);
 });

@@ -70,6 +70,9 @@ export async function api(request, env, catalog, ctx) {
   const one = (sql, ...args) => stmt(sql, ...args).first();
   const run = (sql, ...args) => stmt(sql, ...args).run();
   const today = new Date(now + 7*3600000).toISOString().slice(0,10);
+  // Customers may book today and the next BOOKING_DAYS-1 days (default 7 dates in total).
+  const bookingDays = Math.max(1, Math.floor(Number(env.BOOKING_DAYS)) || 7);
+  const lastDay = new Date(now + 7*3600000 + (bookingDays-1)*86400000).toISOString().slice(0,10);
   const alive = "(state='booked' OR (state IN ('wa','payment','review') AND expires>?))";
   const visible = b => !["booked","rejected"].includes(b.state) && b.expires <= now ? "expired" : b.state;
   const background = task => ctx?.waitUntil ? ctx.waitUntil(task) : task;
@@ -110,6 +113,7 @@ export async function api(request, env, catalog, ctx) {
   }
   function checkDay(day) {
     requireValue(typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day)) && new Date(day).toISOString().startsWith(day) && day >= today,400,"Pilih tanggal hari ini atau setelahnya.");
+    requireValue(day <= lastDay,400,"Booking hanya dibuka sampai "+dayText(lastDay)+".");
   }
   try {
     const post = request.method === "POST";
@@ -138,7 +142,7 @@ export async function api(request, env, catalog, ctx) {
         sports: catalog.sports, courts: await all("SELECT * FROM courts ORDER BY rowid"), qris: await qrisPath(),
         blocks: await all("SELECT * FROM court_blocks WHERE demo=? AND (last_day IS NULL OR last_day>=?) ORDER BY first_day,start",Number(demo),today),
       });
-      return json({sports:catalog.sports,courts:await all("SELECT * FROM courts WHERE active=1 ORDER BY rowid"),today,demo,opening:7*60,closing:22*60,interval:30});
+      return json({sports:catalog.sports,courts:await all("SELECT * FROM courts WHERE active=1 ORDER BY rowid"),today,lastDay,demo,opening:7*60,closing:22*60,interval:30});
     }
     if (!post && path === "/api/schedule") {
       const court=url.searchParams.get("court"), day=url.searchParams.get("day");
@@ -161,15 +165,27 @@ export async function api(request, env, catalog, ctx) {
       requireValue(unit?.active,409,"Unit lapangan sedang tidak tersedia.");
       requireValue(body.expectedRate===undefined || body.expectedRate===unit.rate,409,"Tarif lapangan berubah. Pilih Ubah jadwal untuk melihat harga terbaru.");
       requireValue(demo || (/^\d{8,15}$/.test(env.WA_NUMBER || "") && env.WA_WEBHOOK_KEY && (env.PAYMENT_INSTRUCTIONS || await qrisPath()) && (env.ADMIN_KEY || env.PAYMENT_WEBHOOK_KEY)),503,"Booking belum dibuka. Pengelola perlu mengatur WhatsApp dan pembayaran.");
+      // One active booking per play date for each WhatsApp number and each browser (cookie, with localStorage as backup).
+      const cookieDevice=/(?:^|;\s*)sm_device=([A-Za-z0-9-]{16,64})/.exec(request.headers.get("Cookie") || "")?.[1] || null;
+      const bodyDevice=typeof body.device==="string" && /^[A-Za-z0-9-]{16,64}$/.test(body.device) ? body.device : null;
+      const device=cookieDevice || bodyDevice || uid();
+      const sameCustomer=`day=? AND demo=? AND (phone=? OR device IN (?,?)) AND ${alive}`;
+      const customer=[day,Number(demo),phone,device,bodyDevice,now];
+      const limitMessage="Nomor WhatsApp atau perangkat ini sudah punya booking untuk "+dayText(day)+". Satu booking per hari; buka Booking saya untuk melihatnya.";
+      requireValue(!await one("SELECT 1 FROM bookings WHERE "+sameCustomer,...customer),409,limitMessage);
       const id="SM-"+uid().slice(0,12).toUpperCase(), token=uid(), otp="SMV-"+uid().slice(0,12).toUpperCase();
-      const result=await run(`INSERT INTO bookings(id,token,court,day,start,end,name,phone,otp,state,expires,amount,demo)
-        SELECT ?,?,id,?,?,?,?,?,?,'wa',?,rate * ? / 60,? FROM courts WHERE id=? AND active=1 AND rate=?
+      const result=await run(`INSERT INTO bookings(id,token,court,day,start,end,name,phone,otp,state,expires,amount,demo,device)
+        SELECT ?,?,id,?,?,?,?,?,?,'wa',?,rate * ? / 60,?,? FROM courts WHERE id=? AND active=1 AND rate=?
         AND NOT EXISTS (SELECT 1 FROM bookings WHERE court=? AND day=? AND demo=? AND start<? AND end>? AND ${alive})
-        AND NOT EXISTS (${findBlock} AND start<? AND end>?)`,
-        id,token,day,start,end,name,phone,otp,now+300000,end-start,Number(demo),court,unit.rate,
-        court,day,Number(demo),end,start,now,day,court,Number(demo),end,start);
+        AND NOT EXISTS (${findBlock} AND start<? AND end>?)
+        AND NOT EXISTS (SELECT 1 FROM bookings WHERE ${sameCustomer})`,
+        id,token,day,start,end,name,phone,otp,now+300000,end-start,Number(demo),device,court,unit.rate,
+        court,day,Number(demo),end,start,now,day,court,Number(demo),end,start,...customer);
+      if (result.meta.changes!==1) requireValue(!await one("SELECT 1 FROM bookings WHERE "+sameCustomer,...customer),409,limitMessage);
       requireValue(result.meta.changes===1,409,"Unit atau jam ini sudah tidak tersedia. Pilih jadwal lain.");
-      return json({token,...await view(await one(orderSelect+" WHERE b.id=?",id))},201);
+      const created=json({token,device,...await view(await one(orderSelect+" WHERE b.id=?",id))},201);
+      created.headers.append("Set-Cookie","sm_device="+device+"; Path=/api/; Max-Age=31536000; HttpOnly; SameSite=Lax"+(url.protocol==="https:"?"; Secure":""));
+      return created;
     }
     if (path === "/api/booking" || path === "/api/booking/paid" || path.startsWith("/api/demo/")) {
       const token=(request.headers.get("Authorization") || "").replace(/^Bearer /,"");
