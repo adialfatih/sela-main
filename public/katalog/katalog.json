@@ -1,0 +1,62 @@
+{
+  "sports": [
+    {
+      "id": "voli",
+      "name": "Voli",
+      "image": "voli.webp",
+      "alt": "Lapangan voli beratap dengan net dan area bermain jingga."
+    },
+    {
+      "id": "padel",
+      "name": "Padel",
+      "image": "padel.webp",
+      "alt": "Lapangan padel biru dengan dinding kaca dan pagar jaring."
+    },
+    {
+      "id": "badminton",
+      "name": "Badminton",
+      "image": "badminton.webp",
+      "alt": "Lapangan badminton hijau dengan net dan kok."
+    },
+    {
+      "id": "basket",
+      "name": "Basket",
+      "image": "basket.webp",
+      "alt": "Lapangan basket berlantai kayu dengan ring dan papan pantul."
+    },
+    {
+      "id": "tenis-meja",
+      "name": "Tenis Meja",
+      "image": "tenis-meja.webp",
+      "alt": "Meja tenis biru dengan net, bet, dan bola."
+    },
+    {
+      "id": "futsal",
+      "name": "Futsal",
+      "image": "futsal.webp",
+      "alt": "Lapangan futsal dalam ruangan dengan gawang."
+    }
+  ],
+  "courts": [
+    {
+      "id": "voli-1",
+      "name": "Voli-1",
+      "sportId": "voli"
+    },
+    {
+      "id": "voli-2",
+      "name": "Voli-2",
+      "sportId": "voli"
+    },
+    {
+      "id": "padel-1",
+      "name": "Padel-1",
+      "sportId": "padel"
+    },
+    {
+      "id": "badminton-1",
+      "name": "Badminton-1",
+      "sportId": "badminton"
+    }
+  ]
+}

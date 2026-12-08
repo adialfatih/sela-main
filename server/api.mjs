@@ -1,0 +1,187 @@
+const rupiahRates = { voli: 75000, padel: 160000, badminton: 50000 };
+const uid = () => crypto.randomUUID().replaceAll("-", "");
+const phoneNumber = value => String(value ?? "").replace(/[\s()+-]/g, "").replace(/^0/, "62");
+const json = (data, status = 200) => Response.json(data, { status, headers: {"Cache-Control":"no-store"} });
+class ApiError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+function requireValue(condition, status, message) {
+  if (!condition) throw new ApiError(status, message);
+}
+async function authorized(request, secret) {
+  if (!secret) return false;
+  const digest = s => crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  const [a,b] = await Promise.all([digest(request.headers.get("Authorization") || ""), digest("Bearer " + secret)]);
+  const left = new Uint8Array(a), right = new Uint8Array(b);
+  return left.reduce((diff, n, i) => diff | (n ^ right[i]), 0) === 0;
+}
+export async function api(request, env, catalog) {
+  const url = new URL(request.url), path = url.pathname, db = env.DB;
+  const now = Date.now(), demo = env.BOOKING_DEMO === "1";
+  const stmt = (sql, ...args) => db.prepare(sql).bind(...args);
+  const all = async (sql, ...args) => (await stmt(sql, ...args).all()).results;
+  const one = (sql, ...args) => stmt(sql, ...args).first();
+  const run = (sql, ...args) => stmt(sql, ...args).run();
+  const today = new Date(now + 7*3600000).toISOString().slice(0,10);
+  const alive = "(state='booked' OR (state IN ('wa','payment') AND expires>?))";
+  const visible = b => b.state !== "booked" && b.expires <= now ? "expired" : b.state;
+  const weekdayBit = daySql => `(1 << CAST(strftime('%w', ${daySql}) AS INTEGER))`;
+  const appliesOn = daySql => `${daySql} >= first_day AND (last_day IS NULL OR ${daySql} <= last_day) AND (weekday_mask & ${weekdayBit(daySql)}) != 0`;
+  const findBlock = `SELECT start,end FROM court_blocks, (SELECT ? AS requested_day)
+    WHERE court=? AND demo=? AND ${appliesOn("requested_day")}`;
+  const orderSelect = "SELECT b.*, c.name AS courtName FROM bookings b JOIN courts c ON c.id=b.court";
+  function view(b) {
+    const state = visible(b);
+    return { id:b.id, court:b.court, courtName:b.courtName, day:b.day, start:b.start, end:b.end, amount:b.amount, expires:b.expires, state,
+      demo:!!b.demo, ...(state==="wa" && {otp:b.otp, waNumber:env.WA_NUMBER || ""}),
+      ...(state==="payment" && {instructions: b.demo ? "Simulasikan pembayaran untuk mencoba konfirmasi booking." : env.PAYMENT_INSTRUCTIONS}) };
+  }
+  function checkDay(day) {
+    requireValue(typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day)) && new Date(day).toISOString().startsWith(day) && day >= today,400,"Pilih tanggal hari ini atau setelahnya.");
+  }
+  try {
+    const post = request.method === "POST";
+    requireValue(post || request.method === "GET",405,"Metode tidak tersedia.");
+    if (path.startsWith("/api/admin/")) requireValue(await authorized(request,env.ADMIN_KEY),403,"Kunci admin tidak sesuai atau belum dikonfigurasi.");
+    if (path.startsWith("/api/webhooks/")) requireValue(await authorized(request,path.endsWith("/whatsapp") ? env.WA_WEBHOOK_KEY : env.PAYMENT_WEBHOOK_KEY),403,"Kredensial webhook tidak sesuai.");
+    let body = {};
+    if (post) {
+      try { body = await request.json(); } catch { throw new ApiError(400,"Data JSON tidak valid."); }
+      requireValue(body && typeof body==="object" && !Array.isArray(body),400,"Data tidak valid.");
+    }
+    if (!post && (path === "/api/catalog" || path === "/api/admin/manage")) {
+      if (!await one("SELECT id FROM courts WHERE id=?",catalog.courts[0].id)) {
+        await db.batch(catalog.courts.map(c => stmt("INSERT OR IGNORE INTO courts(id,sport,name,rate) VALUES(?,?,?,?)", c.id,c.sportId,c.name,rupiahRates[c.sportId])));
+      }
+      if (path === "/api/admin/manage") return json({
+        sports: catalog.sports, courts: await all("SELECT * FROM courts ORDER BY rowid"),
+        blocks: await all("SELECT * FROM court_blocks WHERE demo=? AND (last_day IS NULL OR last_day>=?) ORDER BY first_day,start",Number(demo),today),
+      });
+      return json({sports:catalog.sports,courts:await all("SELECT * FROM courts WHERE active=1 ORDER BY rowid"),today,demo,opening:7*60,closing:22*60,interval:30});
+    }
+    if (!post && path === "/api/schedule") {
+      const court=url.searchParams.get("court"), day=url.searchParams.get("day");
+      checkDay(day);
+      requireValue(await one("SELECT id FROM courts WHERE id=? AND active=1",court),404,"Unit lapangan tidak ditemukan.");
+      return json(await all(`SELECT start,end,CASE state WHEN 'booked' THEN 'booked' ELSE 'held' END AS status
+        FROM bookings WHERE court=? AND day=? AND demo=? AND ${alive}
+        UNION ALL SELECT start,end,'blocked' FROM (${findBlock}) ORDER BY start`,
+        court,day,Number(demo),now,day,court,Number(demo)));
+    }
+    if (post && path === "/api/bookings") {
+      const {court,day,start,end}=body;
+      requireValue(typeof court==="string" && court.length<=64,400,"Pilih unit lapangan.");
+      const name=typeof body.name==="string" ? body.name.trim() : "", phone=phoneNumber(body.phone);
+      checkDay(day);
+      requireValue(Number.isInteger(start) && Number.isInteger(end) && start%30===0 && end%30===0 && start>=420 && end<=1320 && end>start && end-start<=240,400,"Pilih durasi 30 menit sampai 4 jam dalam jam operasional.");
+      requireValue(Date.parse(day+"T00:00:00+07:00")+start*60000>now,400,"Jam mulai sudah lewat.");
+      requireValue(name.length>=2 && name.length<=100 && /^62[1-9]\d{7,12}$/.test(phone),400,"Periksa nama dan nomor WhatsApp Indonesia.");
+      const unit=await one("SELECT * FROM courts WHERE id=?",court);
+      requireValue(unit?.active,409,"Unit lapangan sedang tidak tersedia.");
+      requireValue(body.expectedRate===undefined || body.expectedRate===unit.rate,409,"Tarif lapangan berubah. Pilih Ubah jadwal untuk melihat harga terbaru.");
+      requireValue(demo || (/^\d{8,15}$/.test(env.WA_NUMBER || "") && env.WA_WEBHOOK_KEY && env.PAYMENT_INSTRUCTIONS && (env.ADMIN_KEY || env.PAYMENT_WEBHOOK_KEY)),503,"Booking belum dibuka. Pengelola perlu mengatur WhatsApp dan pembayaran.");
+      const id="SM-"+uid().slice(0,12).toUpperCase(), token=uid(), otp="SMV-"+uid().slice(0,12).toUpperCase();
+      const result=await run(`INSERT INTO bookings(id,token,court,day,start,end,name,phone,otp,state,expires,amount,demo)
+        SELECT ?,?,id,?,?,?,?,?,?,'wa',?,rate * ? / 60,? FROM courts WHERE id=? AND active=1 AND rate=?
+        AND NOT EXISTS (SELECT 1 FROM bookings WHERE court=? AND day=? AND demo=? AND start<? AND end>? AND ${alive})
+        AND NOT EXISTS (${findBlock} AND start<? AND end>?)`,
+        id,token,day,start,end,name,phone,otp,now+300000,end-start,Number(demo),court,unit.rate,
+        court,day,Number(demo),end,start,now,day,court,Number(demo),end,start);
+      requireValue(result.meta.changes===1,409,"Unit atau jam ini sudah tidak tersedia. Pilih jadwal lain.");
+      return json({token,...view(await one(orderSelect+" WHERE b.id=?",id))},201);
+    }
+    if (path === "/api/booking" || path.startsWith("/api/demo/")) {
+      const token=(request.headers.get("Authorization") || "").replace(/^Bearer /,"");
+      const b=await one(orderSelect+" WHERE b.token=?",token);
+      requireValue(b,404,"Booking tidak ditemukan di perangkat ini.");
+      if (!post && path==="/api/booking") return json(view(b));
+      requireValue(post && demo && b.demo,403,"Simulasi tidak tersedia.");
+      const wa=path==="/api/demo/whatsapp";
+      requireValue(wa || path==="/api/demo/payment",404,"Halaman tidak ditemukan.");
+      await run("UPDATE bookings SET state=?, expires=? WHERE id=? AND state=? AND expires>?",wa?"payment":"booked",wa?now+600000:b.expires,b.id,wa?"wa":"payment",now);
+      return json(view(await one(orderSelect+" WHERE b.id=?",b.id)));
+    }
+    if (post && path==="/api/webhooks/whatsapp") {
+      const b=await one("SELECT * FROM bookings WHERE otp=? AND phone=? AND demo=0",String(body.text || "").trim(),phoneNumber(body.from));
+      requireValue(b,404,"Kode atau nomor pengirim tidak cocok.");
+      if (b.state==="wa") {
+        const result=await run("UPDATE bookings SET state='payment',expires=? WHERE id=? AND state='wa' AND expires>?",now+600000,b.id,now);
+        if (!result.meta.changes) requireValue((await one("SELECT state FROM bookings WHERE id=?",b.id)).state!=="wa",409,"Waktu verifikasi habis.");
+      }
+      return json({accepted:true});
+    }
+    if (post && (path==="/api/webhooks/payment" || path==="/api/admin/confirm")) {
+      const b=await one("SELECT * FROM bookings WHERE id=? AND demo=0",String(body.id || ""));
+      requireValue(b,404,"Booking tidak ditemukan.");
+      requireValue(body.status==="paid" && body.amount===b.amount && typeof body.reference==="string" && body.reference.trim().length>0 && body.reference.length<=160,400,"Jumlah, status, atau referensi pembayaran tidak sesuai.");
+      if (b.state==="booked" && b.reference===body.reference) return json({accepted:true});
+      let changes;
+      try {
+        changes=(await run("UPDATE bookings SET state='booked',reference=? WHERE id=? AND state='payment' AND expires>?",body.reference,b.id,now)).meta.changes;
+      } catch (e) { if (!String(e).includes("UNIQUE")) throw e; throw new ApiError(409,"Referensi pembayaran sudah digunakan."); }
+      if (!changes) {
+        const current=await one("SELECT state,reference FROM bookings WHERE id=?",b.id);
+        requireValue(current.state==="booked" && current.reference===body.reference,409,"Perlu rekonsiliasi. Periksa pembayaran dan ketersediaan sebelum mengembalikan dana.");
+      }
+      return json({accepted:true});
+    }
+    if (post && (path==="/api/admin/courts" || path==="/api/admin/courts/update")) {
+      const name=typeof body.name==="string" ? body.name.trim() : "";
+      const {sport,rate}=body;
+      const active=body.active ?? true;
+      requireValue(typeof active==="boolean" && catalog.sports.some(s=>s.id===sport) && name.length>=2 && name.length<=60 && Number.isInteger(rate) && rate>=1000 && rate<=10000000 && rate%2===0,400,"Periksa nama, kategori, status, dan tarif per jam (kelipatan Rp2).");
+      if (path.endsWith("/update")) {
+        requireValue(typeof body.id==="string" && await one("SELECT id FROM courts WHERE id=?",body.id),404,"Unit lapangan tidak ditemukan.");
+        const result=await run("UPDATE OR IGNORE courts SET sport=?,name=?,rate=?,active=? WHERE id=?",sport,name,rate,Number(active),body.id);
+        requireValue(result.meta.changes===1,409,"Nama unit ini sudah digunakan.");
+        return json({updated:true});
+      }
+      const result=await run("INSERT OR IGNORE INTO courts(id,sport,name,rate,active) VALUES(?,?,?,?,?)",uid(),sport,name,rate,Number(active));
+      requireValue(result.meta.changes===1,409,"Nama unit ini sudah digunakan.");
+      return json({created:true},201);
+    }
+    if (post && path==="/api/admin/blocks") {
+      const {court,start,end,firstDay,weekly}=body;
+      checkDay(firstDay);
+      requireValue(typeof weekly==="boolean" && Number.isInteger(start) && Number.isInteger(end) &&
+        start>=0 && start<end && end<=1440,400,"Periksa jam mulai dan selesai pada hari yang sama.");
+      requireValue(typeof court==="string" && await one("SELECT id FROM courts WHERE id=?",court),404,"Unit lapangan tidak ditemukan.");
+      const lastDay=weekly ? (body.lastDay || null) : firstDay;
+      if (lastDay!==null) {
+        checkDay(lastDay);
+        requireValue(lastDay>=firstDay,400,"Tanggal akhir harus sama atau setelah tanggal mulai.");
+      }
+      const firstWeekday=new Date(firstDay).getUTCDay();
+      const weekdays=weekly ? body.weekdays : [firstWeekday];
+      requireValue(Array.isArray(weekdays) && weekdays.length>0 && weekdays.every(d=>Number.isInteger(d) && d>=0 && d<=6),400,"Pilih minimal satu hari pengulangan.");
+      const mask=weekdays.reduce((m,d)=>m | (1<<d),0);
+      const untilFirst=Math.min(...weekdays.map(d=>(7+d-firstWeekday)%7));
+      requireValue(!lastDay || Date.parse(firstDay)+untilFirst*86400000<=Date.parse(lastDay),400,"Rentang tanggal belum mencakup hari yang dipilih.");
+      // Any overlapping weekly patterns share a date within the first seven days of their intersection.
+      const commonDay="date(max(first_day, ?), '+' || offsets.n || ' days')";
+      const result=await run(`WITH offsets(n) AS (VALUES(0),(1),(2),(3),(4),(5),(6))
+        INSERT INTO court_blocks(id,court,start,end,first_day,last_day,weekday_mask,weekly,demo)
+        SELECT ?,?,?,?,?,?,?,?,?
+        WHERE NOT EXISTS (SELECT 1 FROM bookings WHERE court=? AND demo=? AND start<? AND end>?
+          AND day BETWEEN ? AND ? AND (? & ${weekdayBit("day")})!=0 AND ${alive})
+        AND NOT EXISTS (SELECT 1 FROM court_blocks, offsets WHERE court=? AND demo=? AND start<? AND end>?
+          AND (weekday_mask & ? & ${weekdayBit(commonDay)})!=0
+          AND ${commonDay} <= min(coalesce(last_day,'9999-12-31'), ?))`,
+        uid(),court,start,end,firstDay,lastDay,mask,Number(weekly),Number(demo),
+        court,Number(demo),end,start,firstDay,lastDay || "9999-12-31",mask,now,
+        court,Number(demo),end,start,mask,firstDay,firstDay,lastDay || "9999-12-31");
+      requireValue(result.meta.changes===1,409,"Slot bertabrakan dengan booking atau jadwal terpakai pada unit ini. Periksa hari, jam, dan periode.");
+      return json({created:true},201);
+    }
+    if (post && path==="/api/admin/blocks/remove") {
+      requireValue(typeof body.id==="string",400,"Pilih slot terpakai.");
+      await run("DELETE FROM court_blocks WHERE id=? AND demo=?",body.id,Number(demo));
+      return json({removed:true});
+    }
+    if (!post && path==="/api/admin/payments") return json(await all("SELECT b.id,c.name AS court,b.day,b.start,b.end,b.amount,b.expires FROM bookings b JOIN courts c ON c.id=b.court WHERE b.state='payment' AND b.demo=0 AND b.expires>? ORDER BY b.expires",now));
+    throw new ApiError(404,"Alamat tidak ditemukan.");
+  } catch(error) {
+    if (!(error instanceof ApiError)) console.error("Booking API:",error.message);
+    return json({error:error instanceof ApiError ? error.message : "Server sedang terkendala. Coba kembali."},error instanceof ApiError ? error.status : 500);
+  }
+}

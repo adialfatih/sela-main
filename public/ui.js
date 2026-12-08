@@ -1,0 +1,202 @@
+import { esc, money, clock, dateLabel, today, opt, api } from './common.js';
+const $ = id => document.getElementById(id);
+const paths = {
+ clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
+ check:'<circle cx="12" cy="12" r="9"/><path d="m7.5 12 3.2 3.3 5.8-6.4"/>',
+ calendar:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h2m4 0h2"/>',
+ ticket:'<path d="M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4zM15 6v2m0 3v2m0 3v2"/>',
+ search:'<circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/>',left:'<path d="m14 5-7 7 7 7"/>',right:'<path d="m9 5 7 7-7 7"/>',close:'<path d="m6 6 12 12M18 6 6 18"/>',
+ grid:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+ court:'<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M12 5v14M5 9h3v6H5m14-6h-3v6h3"/>',
+ voli:'<circle cx="12" cy="12" r="9"/><path d="m12 12 1-9m-1 9-8 4m8-4 7 6M7 4c1 3 2 5 5 8m8-6c-2 1-4 3-5 7m-5 8c0-3-1-5-3-7"/>',
+ padel:'<ellipse cx="13.6" cy="9.4" rx="6.3" ry="7.5" transform="rotate(35 13.6 9.4)"/><path d="m9 15-6 7m8-14h.1m3 3h.1m2-5h.1"/>',
+ badminton:'<path d="m5 15 5 4 11-13-2-3-3 1-3-2-3 2zm1 0-2 2a3 3 0 0 0 4 4l2-2M8 16l7-11m-5 12 8-10"/>'
+};
+function icon(name){return '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(paths[name]||paths.court)+'</svg>'}
+document.querySelectorAll('[data-icon]').forEach(node=>{node.outerHTML=icon(node.dataset.icon)});
+let data,filter='all',slide=0,revision=0,poll;
+const dialog=$('dialog'),pane=$('pane');
+function show(crumb,html,stage){
+ clearInterval(poll);revision++;
+ $('crumb').textContent=stage ? 'Langkah '+stage+' dari 4 · '+crumb : crumb;
+ pane.innerHTML=(stage?'<div class="stageTrack" aria-hidden="true">'+[1,2,3,4].map(n=>'<i class="'+(n<=stage?'done':'')+'"></i>').join('')+'</div>':'')+html;
+ const heading=pane.querySelector('h2');
+ if(heading)heading.tabIndex=-1;
+ if(!dialog.open)dialog.showModal();
+ heading?.focus({preventScroll:true});
+ dialog.scrollTop=0;return revision;
+}
+function warn(message){let e=$('error');if(!e){e=document.createElement('p');e.id='error';e.className='error';e.setAttribute('role','alert');pane.append(e)}e.textContent=message}
+function bindForm(id,handler){
+ $(id).onsubmit=async e=>{e.preventDefault();const form=e.currentTarget,btn=form.querySelector('button[type=submit]');btn.disabled=true;
+ try{await handler(Object.fromEntries(new FormData(form)),form)}catch(error){if(form.isConnected)warn(error.message)}finally{btn.disabled=false}};
+}
+function bindActions(id,fn){$(id).onclick=async e=>{const btn=e.currentTarget;btn.disabled=true;try{await fn()}catch(error){if(btn.isConnected)warn(error.message)}finally{btn.disabled=false}}}
+function saved(){try{return JSON.parse(localStorage.getItem('sela-bookings')||'[]')}catch{return []}}
+function keep(token){const list=[token,...saved().filter(t=>t!==token)];localStorage.setItem('sela-bookings',JSON.stringify(list))}
+function unitName(id){return data?.courts.find(c=>c.id===id)?.name||id}
+function activeSports(){return data.sports.filter(s=>data.courts.some(c=>c.sport===s.id))}
+function cards(updateFilters=true){
+ const query=$('search').value.trim().toLowerCase(),active=activeSports();
+ if(!active.some(s=>s.id===filter))filter='all';
+ if(updateFilters)$('filters').innerHTML=[{id:'all',name:'Semua'},...active].map(s=>'<button class="chip" data-sport="'+esc(s.id)+'" aria-pressed="'+(s.id===filter)+'">'+icon(s.id==='all'?'grid':s.id)+esc(s.name)+'</button>').join('');
+ const matched=active.filter(s=>(filter==='all'||s.id===filter)&&(s.name.toLowerCase().includes(query)||data.courts.some(c=>c.sport===s.id&&c.name.toLowerCase().includes(query))));
+ $('cards').innerHTML=matched.map(s=>{
+ const courts=data.courts.filter(c=>c.sport===s.id),rate=Math.min(...courts.map(c=>c.rate));
+ return '<article class="card" data-sport="'+esc(s.id)+'"><div class="cardPic"><img src="/katalog/'+esc(s.image)+'" alt="'+esc(s.alt)+'"><span class="unitTag">'+icon('court')+courts.length+' unit</span></div><div class="cardBody"><div class="cardTitle"><h3>'+esc(s.name)+'</h3><span>'+icon(s.id)+'</span></div><div class="price">Mulai <strong>'+money(rate)+'</strong> / jam</div><button class="cardBtn" data-open="'+esc(s.id)+'" aria-label="Lihat jadwal '+esc(s.name)+'">'+icon('calendar')+' Lihat jadwal</button></div></article>'}).join('')||'<p class="empty">Lapangan tidak ditemukan.</p>';
+}
+async function load(){
+ data=await api('catalog');
+ $('hours').innerHTML=icon('clock')+' Jam main '+clock(data.opening)+'–'+clock(data.closing)+' WIB';
+ $('catalogCount').textContent=activeSports().length+' olahraga · '+data.courts.length+' unit lapangan';
+ cards();
+ updateGallery();
+}
+$('search').oninput=()=>data&&cards(false);
+$('filters').onclick=e=>{const b=e.target.closest('[data-sport]');if(b && filter!==b.dataset.sport){
+ filter=b.dataset.sport;
+ for(const chip of $('filters').children)chip.setAttribute('aria-pressed',String(chip===b));
+ cards(false);
+}};
+$('cards').onclick=e=>{const b=e.target.closest('[data-open]');if(b)schedule(b.dataset.open)};
+const actionPhotos=new Set(['padel','voli','badminton']);
+let slides=[],currentSport='padel';
+function updateGallery(){
+ const active=activeSports();
+ slides=[...active.filter(s=>s.id==='padel'),...active.filter(s=>s.id!=='padel')];
+ slide=Math.max(0,slides.findIndex(s=>s.id===currentSport));
+ if(slides.length)changeSlide(0);
+ $('arena').classList.toggle('no-slides',!slides.length);
+}
+function changeSlide(step){
+ if(!slides.length)return;
+ slide=(slide+step+slides.length)%slides.length;
+ const sport=slides[slide],frame=$('photos');
+ currentSport=sport.id;
+ const src=actionPhotos.has(sport.id)?'/aksi/'+sport.id+'.webp':'/katalog/'+sport.image;
+ let next=Array.from(frame.children).find(img=>img.getAttribute('src')===src);
+ if(!next){
+   next=document.createElement('img');
+   next.alt='';next.className='heroPhoto';next.src=src;frame.append(next);
+ }
+ const reveal=()=>{
+   if(currentSport!==sport.id)return;
+   for(const img of frame.children)img.classList.toggle('current',img===next);
+   $('slideTitle').textContent=sport.name;$('slideIcon').innerHTML=icon(sport.id);
+   $('slideCount').textContent=(slide+1)+' / '+slides.length;
+ };
+ if(next.complete && next.naturalWidth)reveal();
+ else{
+   next.onload=reveal;
+   next.onerror=()=>{const fallback='/katalog/'+sport.image;if(next.getAttribute('src')!==fallback)next.src=fallback};
+ }
+ $('prev').disabled=$('next').disabled=slides.length<2;
+}
+$('prev').onclick=()=>changeSlide(-1);$('next').onclick=()=>changeSlide(1);
+let swipe;
+const arena=$('arena'), fineMotion=matchMedia('(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference)');
+arena.addEventListener('pointerdown',e=>{
+ if(e.pointerType==='touch'&&!e.target.closest('button'))swipe={id:e.pointerId,x:e.clientX,y:e.clientY};
+});
+arena.addEventListener('pointerup',e=>{
+ if(swipe?.id!==e.pointerId)return;
+ const dx=e.clientX-swipe.x,dy=e.clientY-swipe.y;swipe=null;
+ if(Math.abs(dx)>45&&Math.abs(dx)>Math.abs(dy)*1.5)changeSlide(dx<0?1:-1);
+});
+arena.addEventListener('pointercancel',()=>{swipe=null});
+arena.addEventListener('pointermove',e=>{
+ if(!fineMotion.matches || e.pointerType!=='mouse')return;
+ const box=arena.getBoundingClientRect();
+ arena.style.setProperty('--px',((e.clientX-box.left)/box.width-.5)*8+'px');
+ arena.style.setProperty('--py',((e.clientY-box.top)/box.height-.5)*5+'px');
+});
+arena.addEventListener('pointerleave',()=>{arena.style.removeProperty('--px');arena.style.removeProperty('--py')});
+$('close').onclick=()=>dialog.close();
+dialog.onclose=()=>{clearInterval(poll);revision++};
+dialog.onclick=e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()}};
+$('guide').onclick=()=>show('Panduan','<h2>Cara booking</h2><ol><li><p>Pilih unit, tanggal, dan jam bermain hingga 4 jam.</p></li><li><p>Isi nama dan nomor WhatsApp, lalu kirim kode dari nomor tersebut dalam 5 menit.</p></li><li><p>Bayar sesuai petunjuk dalam 10 menit. Setelah terverifikasi, kode booking tersimpan di Booking saya.</p></li></ol>');
+$('footGuide').onclick=()=>$('guide').click();
+function schedule(sport,initialCourt,initialDay){
+ const courts=data.courts.filter(c=>c.sport===sport),s=data.sports.find(s=>s.id===sport);
+ const version=show('Jadwal lapangan','<h2>'+esc(s.name)+'</h2><div class="pair"><label>Unit lapangan<select id="unit">'+courts.map(c=>opt(c.id,c.name)).join('')+'</select></label><label>Tanggal main<input type="date" id="day" min="'+today()+'"></label></div><div id="slots" aria-live="polite"></div>',1);
+ $('unit').value=initialCourt||courts[0].id;$('day').value=initialDay||today();
+ let req=0;
+ async function refresh(){
+   const serial=++req,unit=$('unit').value,day=$('day').value,slot=$('slots');
+   slot.textContent='Memuat jadwal…';
+   try{
+    const blocked=await api('schedule?court='+encodeURIComponent(unit)+'&day='+encodeURIComponent(day));
+    if(version!==revision||serial!==req)return;
+    const starts=[],free=[];
+    const midnight=Date.parse(day+'T00:00:00+07:00');
+    for(let m=data.opening;m<data.closing;m+=data.interval){
+      starts.push(m);
+      if(midnight+m*60000>Date.now() && !blocked.some(b=>b.start<m+data.interval&&b.end>m))free.push(m);
+    }
+    const status={blocked:'Terpakai',booked:'Dibooking',held:'Sedang diproses'};
+    const occupied=blocked.length?'<h3>Jadwal terisi</h3>'+blocked.map(b=>
+      '<div class="listRow"><strong>'+clock(b.start)+' – '+clock(b.end)+'</strong><span class="status">'+status[b.status]+'</span></div>').join(''):'';
+    if(!free.length){
+      slot.innerHTML=occupied+'<p class="info">Tidak ada slot tersedia. Pilih tanggal atau unit lain.</p>';
+      return;
+    }
+    const tiles=starts.map(m=>{
+      const available=free.includes(m);
+      return '<label><input class="sr" type="radio" name="start" value="'+m+'" '+
+        (available?'':'disabled ')+(m===free[0]?'checked':'')+'><span>'+clock(m)+'</span></label>';
+    }).join('');
+    slot.innerHTML=occupied+'<form id="times"><fieldset class="slotChoices"><legend>Pilih jam mulai (WIB)</legend>'+
+      '<div class="timeGrid">'+tiles+'</div></fieldset><label>Jam selesai (WIB)<select name="end" id="end"></select></label>'+
+      '<div class="between info payTotal"><span id="duration"></span><b id="estimate"></b></div>'+
+      '<button class="action full" type="submit">Lanjut isi data</button></form>';
+    const rate=courts.find(c=>c.id===unit).rate;
+    const startTime=()=>Number($('times').elements.start.value);
+    function estimate(){
+      const duration=Number($('end').value)-startTime();
+      $('duration').textContent='Total · '+duration+' menit';
+      $('estimate').textContent=money(rate*duration/60);
+    }
+    function ends(){
+      const start=startTime(),ends=[];
+      for(let m=start;m<start+240&&free.includes(m);m+=data.interval)ends.push(m+data.interval);
+      $('end').innerHTML=ends.map(m=>opt(m,clock(m))).join('');
+      $('end').value=ends.includes(start+60)?start+60:ends[0];estimate();
+    }
+    ends();
+    $('times').addEventListener('change',e=>{if(e.target.name==='start')ends();else estimate()});
+    bindForm('times',async v=>details({court:unit,day,start:+v.start,end:+v.end},sport,rate));
+   }catch(e){if(version===revision&&serial===req)slot.textContent=e.message}
+ }
+ $('unit').onchange=refresh;$('day').onchange=refresh;refresh();
+}
+function summary(b){return '<div class="info ticketSummary"><strong>'+esc(b.courtName || unitName(b.court))+'</strong>'+esc(dateLabel(b.day))+' · '+clock(b.start)+'–'+clock(b.end)+' WIB<br>Total <b>'+money(b.amount)+'</b></div>'}
+function details(b,sport,rate){
+ show('Data pemesan','<h2>Siapa yang akan main?</h2>'+summary({...b,amount:rate*(b.end-b.start)/60})+'<form id="details"><label>Nama pemesan<input name="name" autocomplete="name" required minlength="2" maxlength="100"></label><label>Nomor WhatsApp<input name="phone" type="tel" autocomplete="tel" placeholder="08…" required></label><p class="hint">Slot akan ditahan 5 menit untuk verifikasi WhatsApp.</p><button type="submit" class="action full">Lanjut verifikasi</button></form><button id="back" class="light full">Ubah jadwal</button>',2);
+ bindActions('back',async()=>{await load();const unit=data.courts.find(c=>c.id===b.court);if(unit)schedule(unit.sport,unit.id,b.day);else dialog.close()});
+ bindForm('details',async fields=>{const order=await api('bookings',{body:{...b,...fields,expectedRate:rate}});try{keep(order.token)}catch{}receipt(order,order.token)});
+}
+const states={wa:'Menunggu WhatsApp',payment:'Menunggu pembayaran',booked:'Dibooking',expired:'Kedaluwarsa'};
+function receipt(b,token){
+ const version=show(b.demo?'Simulasi booking':'Booking saya','<h2>'+esc(states[b.state])+'</h2>'+summary(b)+'<p class="hint">Kode booking <b>'+esc(b.id)+'</b></p><div id="nextStep"></div>',b.state==='wa'?3:b.state==='payment'?4:undefined);
+ const step=$('nextStep');
+ if(b.state==='booked'){step.innerHTML='<p class="info finish">'+icon('check')+'Jadwal bermain sudah terkonfirmasi.</p>';return}
+ if(b.state==='expired'){step.innerHTML='<p>Waktu konfirmasi habis dan slot telah dilepas. Jika sudah transfer, hubungi pengelola dengan kode booking.</p><button id="again" class="action full">Pilih jadwal lagi</button>';const c=data.courts.find(c=>c.id===b.court);if(c)$('again').onclick=()=>schedule(c.sport,c.id);else $('again').onclick=()=>{dialog.close();location.hash='lapangan'};return}
+ step.innerHTML=(b.state==='wa'?'<p>Kirim kode berikut dari nomor WhatsApp yang didaftarkan.</p><div class="info otp">'+esc(b.otp)+'</div>':'<h3>Petunjuk pembayaran</h3><p style="white-space:pre-line">'+esc(b.instructions)+'</p>')+'<p class="hint">Sisa waktu <b id="remaining"></b></p>';
+ if(b.demo){step.insertAdjacentHTML('beforeend','<button id="simulate" class="action full">'+(b.state==='wa'?'Simulasikan verifikasi WhatsApp':'Simulasikan pembayaran')+'</button>');bindActions('simulate',async()=>{const next=await api('demo/'+(b.state==='wa'?'whatsapp':'payment'),{body:{},token});if(revision===version)receipt(next,token)})}
+ else if(b.state==='wa')step.insertAdjacentHTML('beforeend','<a class="action full" target="_blank" rel="noopener" href="https://wa.me/'+encodeURIComponent(b.waNumber)+'?text='+encodeURIComponent(b.otp)+'">Kirim kode via WhatsApp</a>');
+ let checking=false,ticks=0;
+ function tick(){const seconds=Math.max(0,Math.ceil((b.expires-Date.now())/1000));$('remaining').textContent=Math.floor(seconds/60)+' menit '+seconds%60+' detik';return seconds}
+ tick();poll=setInterval(async()=>{const left=tick();if(checking||(++ticks%3!==0&&left>0))return;checking=true;try{const next=await api('booking',{token});if(revision===version&&next.state!==b.state)receipt(next,token)}catch(e){if(revision===version)warn(e.message)}finally{checking=false}},1000);
+}
+$('mine').onclick=async()=>{
+ const version=show('Booking saya','<h2>Booking saya</h2><p>Riwayat booking pada perangkat ini.</p><div id="orders">Memuat…</div>');
+ const tokens=saved();
+ try{const rows=await Promise.all(tokens.map(async token=>({token,b:await api('booking',{token}).catch(e=>{if(e.message.includes('tidak ditemukan'))return null;throw e})})));
+ if(version!==revision)return;
+ $('orders').innerHTML=rows.filter(r=>r.b).map(({b,token})=>'<button class="listRow" data-token="'+esc(token)+'"><span><b>'+esc(b.courtName || unitName(b.court))+'</b><small>'+esc(dateLabel(b.day))+' · '+clock(b.start)+'–'+clock(b.end)+'</small></span><span class="status">'+esc(states[b.state])+'</span></button>').join('')||'<p class="info">Belum ada booking di perangkat ini.</p>';
+ $('orders').onclick=e=>{const row=e.target.closest('[data-token]');if(row){const r=rows.find(r=>r.token===row.dataset.token);receipt(r.b,r.token)}}
+ }catch(e){if(version===revision)$('orders').textContent=e.message}
+};
+load().catch(e=>{$('cards').textContent=e.message});
+
+window.addEventListener('pageshow',event=>{if(event.persisted)load().catch(e=>{$('cards').textContent=e.message})});

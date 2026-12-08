@@ -1,0 +1,25 @@
+import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
+
+export const courts = sqliteTable("courts", {
+  id: text().primaryKey(), sport: text().notNull(), name: text().notNull().unique(), rate: integer().notNull(),
+  active: integer().notNull().default(1),
+});
+export const bookings = sqliteTable("bookings", {
+  id: text().primaryKey(), token: text().notNull().unique(), court: text().notNull().references(() => courts.id),
+  day: text().notNull(), start: integer().notNull(), end: integer().notNull(), name: text().notNull(),
+  phone: text().notNull(), otp: text().notNull().unique(), state: text().notNull(), expires: integer().notNull(),
+  amount: integer().notNull(), reference: text().unique(), demo: integer().notNull(),
+}, (t) => [index("schedule_idx").on(t.court, t.day, t.start)]);
+
+export const courtBlocks = sqliteTable("court_blocks", {
+  id: text().primaryKey(),
+  court: text().notNull().references(() => courts.id),
+  start: integer().notNull(),
+  end: integer().notNull(),
+  first_day: text().notNull(),
+  last_day: text(),
+  // Bit 0 is Sunday, matching SQLite strftime('%w').
+  weekday_mask: integer().notNull(),
+  weekly: integer().notNull(),
+  demo: integer().notNull(),
+}, (table) => [index("court_blocks_by_court").on(table.court, table.demo, table.first_day)]);

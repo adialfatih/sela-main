@@ -1,0 +1,25 @@
+{
+	"name": "sela-main-staging",
+	"main": "server/cloudflare.mjs",
+	"compatibility_date": "2026-05-15",
+	"workers_dev": true,
+	"assets": {
+		"directory": "./public",
+		"binding": "ASSETS",
+		"html_handling": "auto-trailing-slash",
+		"run_worker_first": [
+			"/api/*"
+		]
+	},
+	"vars": {
+		"BOOKING_DEMO": "0"
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "sela-main-staging-db",
+			"migrations_dir": "drizzle",
+			"database_id": "49ad7b65-8084-4334-8cb7-5cf012fb561d"
+		}
+	]
+}

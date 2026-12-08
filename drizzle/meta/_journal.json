@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1796709976015,
+      "tag": "0000_faulty_siren",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796711237293,
+      "tag": "0001_court_management",
+      "breakpoints": true
+    }
+  ]
+}

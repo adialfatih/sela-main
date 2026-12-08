@@ -1,0 +1,34 @@
+.admin-links { margin-left:auto; display:flex; align-items:center; gap:22px }
+.admin-links a { font-size:.95rem; text-decoration:underline; text-underline-offset:3px }
+.console { padding:clamp(22px,3vw,46px) 0 60px }
+.console h1 { font-size:clamp(2.3rem,4.6vw,4.1rem); font-style:italic }
+.gate { max-width:880px; margin:4vh auto 0; display:grid; grid-template-columns:.95fr 1fr; isolation:isolate; overflow:hidden; border-radius:16px; background:var(--ink); color:white }
+.gatePhoto { min-height:365px; background:var(--lime); clip-path:polygon(0 0,100% 0,88% 100%,0 100%) }
+.gatePhoto:before { content:""; display:block; height:100%; background:url('/aksi/badminton.webp') center 34% / cover; clip-path:polygon(0 0,calc(100% - 6px) 0,calc(88% - 6px) 100%,0 100%) }
+.gateBody { align-self:center; padding:32px 10% 36px 3% }.gate h1 { margin:0 0 20px }.gate h1 em { display:block; color:var(--lime) }
+.gate .action { color:var(--ink); background:var(--lime) }.consoleBanner { position:relative; overflow:hidden; color:#fff; background:var(--ink); padding:clamp(20px,3vw,36px); border-radius:14px }
+.consoleBanner:after { position:absolute; content:""; inset:0 0 0 55%; background:linear-gradient(100deg,var(--ink),transparent),url('/katalog/padel.webp') center 43% / cover; pointer-events:none }
+.consoleBanner h1,.consoleBanner p { position:relative; z-index:1 }.consoleBanner h1 span { color:var(--lime) }.consoleBanner p { margin:10px 0 0; color:#e0e8f5 }
+.tabs { display:flex; gap:7px; flex-wrap:wrap; padding:19px 0; border-bottom:1px solid var(--line); margin-bottom:20px }
+.tabs button { padding:9px 16px; font-weight:650; border:1px solid var(--line); background:white; border-radius:99px; transition:background-color .24s,color .24s }
+.tabs button[aria-current=page] { color:var(--ink); border-color:var(--ink); background:var(--lime) }
+.console h2 { font-size:clamp(1.45rem,2.5vw,2rem); font-style:italic }
+.console .sectionHead { margin:18px 0 }
+.records { list-style:none; margin:0; padding:0; border:1px solid var(--line); border-radius:12px; background:white; overflow:hidden }
+.records li { display:flex; align-items:center; gap:16px; padding:14px 18px; transition:background-color .2s }
+.records li:hover { background:#f3f6fa }.records li+li { border-top:1px solid var(--line) }
+.records img { width:86px; height:55px; object-fit:cover; border-radius:7px }
+.record-main { flex:1; min-width:0; overflow-wrap:anywhere }.record-main small { display:block; font-size:.92rem; margin-top:4px; color:var(--muted) }
+.pill { padding:4px 10px; border-radius:99px; font-size:.86rem; background:#e7fac3; color:#28451b; font-weight:650 }.pill.off { background:#edf0f4; color:#555e68 }
+.weekdays { border:1px solid var(--line); border-radius:8px; margin:12px 0; padding:10px; display:flex; flex-wrap:wrap; gap:6px }
+.weekdays label { display:flex; align-items:center; gap:6px; margin:0; padding:5px 9px; border:1px solid var(--line); border-radius:5px; font-size:.9rem; font-weight:550; background:white; cursor:pointer; transition:background-color .2s }
+.weekdays label:has(:checked) { background:var(--lime); border-color:var(--ink) }.weekdays input { width:auto; accent-color:var(--ink); margin:0 }
+.notice { padding:12px 16px; border-left:4px solid var(--green); background:#e7efff; border-radius:6px }
+@media(prefers-reduced-motion:no-preference) { .gate,.consoleBanner,#repeat:not([hidden]) { animation:rise .36s var(--ease) both } }
+@media(max-width:660px) {
+  .tabs button { padding:8px 11px }.records img { display:none }.records li { gap:9px; padding:12px; flex-wrap:wrap }
+  .records .light,.console .sectionHead .action { padding:9px 11px }.admin-links { gap:10px }.admin-links a { font-size:.85rem }
+  .gate { grid-template-columns:1fr; margin:4px 0 }.gatePhoto { min-height:150px; clip-path:none; padding-bottom:4px }
+  .gatePhoto:before { height:150px; clip-path:none; background-position:center 30% }.gateBody { padding:22px }
+  .gate h1 em { display:inline }.record-main { min-width:125px }.consoleBanner:after { left:65% }
+}

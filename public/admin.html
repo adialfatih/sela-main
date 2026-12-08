@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101d31"><title>Area pengelola · Sela Main</title>
+<link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/admin.css"><script type="module" src="/admin.js"></script>
+</head><body>
+<header><div class="wrap bar"><a class="brand" href="/" aria-label="Sela Main, beranda"><span class="brandmark" aria-hidden="true"><i></i><i></i><i></i></span>SelaMain</a><div class="admin-links"><a href="/">Katalog publik</a><button id="logout" class="my" hidden>Keluar</button></div></div></header>
+<main class="wrap console">
+<section id="gate" class="gate"><div class="gatePhoto" aria-hidden="true"></div><div class="gateBody"><h1>Area <em>pengelola.</em></h1><form id="login"><label>Kunci admin<input type="password" name="key" autocomplete="current-password" required></label><button type="submit" class="action full">Masuk</button></form></div></section>
+<p id="message" role="status" hidden></p>
+<section id="workspace" hidden>
+<div class="consoleBanner"><h1>Area pengelola<span>.</span></h1><p id="unitCount"></p></div>
+<nav class="tabs" aria-label="Menu pengelola"><button data-tab="courts" aria-current="page">Lapangan</button><button data-tab="blocks">Slot terpakai</button><button data-tab="payments">Pembayaran</button></nav>
+<div class="sectionHead"><h2 id="heading"></h2><button class="action" id="add"></button></div>
+<div id="entries"></div>
+</section></main>
+<dialog id="editor" aria-labelledby="editTitle"><div class="dialogTop"><span>Area pengelola</span><button id="closeEditor" class="close" aria-label="Tutup">×</button></div><h2 id="editTitle"></h2><form id="editForm"></form><p class="error" id="editError" role="alert" hidden></p></dialog>
+</body></html>
