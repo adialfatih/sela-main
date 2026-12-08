@@ -42,7 +42,7 @@ test('Permintaan bertabrakan, unit independen, akhir interval, batas durasi, pri
 test('Verifikasi pengirim, otorisasi, pembayaran idempoten, isolasi mode demo',async t=>{
   const {call,form,DB}=await fixture();t.after(()=>DB.close());
   const b=(await call('bookings',form)).data;
-  const wa={from:form.phone,text:b.otp},pay={id:b.id,amount:b.amount,reference:'bank01',status:'paid'};
+  const wa={from:form.phone,text:b.otp};let pay={id:b.id,amount:b.amount,reference:'bank01',status:'paid'};
   assert.equal((await call('webhooks/whatsapp',wa)).status,403);
   assert.equal((await call('webhooks/whatsapp',{...wa,sender:'sirumah'},'wa-key')).status,403);
   assert.equal((await call('webhooks/whatsapp',wa,'wa-key',{'X-Sela-Signature':'sha256='+'0'.repeat(64)})).status,403);
@@ -53,6 +53,8 @@ test('Verifikasi pengirim, otorisasi, pembayaran idempoten, isolasi mode demo',a
   assert.equal((await call('webhooks/whatsapp',wa,'wa-key')).status,200);
   const verified=(await call('booking',undefined,b.token)).data;
   assert.equal(verified.state,'payment');
+  assert.ok(verified.code>=1 && verified.code<=999 && verified.amount===verified.price+verified.code && verified.price===75000);
+  pay={...pay,amount:verified.amount};
   assert.equal((await call('webhooks/whatsapp',wa,'wa-key')).status,200);
   assert.equal((await call('booking',undefined,b.token)).data.expires,verified.expires);
   assert.equal((await call('webhooks/payment',{...pay,amount:1},'pay-key')).status,400);
@@ -65,10 +67,11 @@ test('Kedaluwarsa melepas slot, pembayaran terlambat tidak menimpa pemesan berik
   const {call,form,DB}=await fixture();t.after(()=>DB.close());
   const b=(await call('bookings',form)).data;
   await call('webhooks/whatsapp',{from:form.phone,text:b.otp},'wa-key');
+  const {amount}=(await call('booking',undefined,b.token)).data;
   DB.prepare('UPDATE bookings SET expires=1 WHERE id=?').bind(b.id).run();
   assert.equal((await call('booking',undefined,b.token)).data.state,'expired');
   assert.equal((await call('bookings',form)).status,201);
-  assert.equal((await call('webhooks/payment',{id:b.id,status:'paid',amount:b.amount,reference:'late'},'pay-key')).status,409);
+  assert.equal((await call('webhooks/payment',{id:b.id,status:'paid',amount,reference:'late'},'pay-key')).status,409);
 });
 test('Admin dapat membuka kategori cadangan dan menambah beberapa unit, demo sampai selesai',async t=>{
   const {call,form,DB}=await fixture(true);t.after(()=>DB.close());
@@ -102,7 +105,7 @@ test('Admin mengedit unit dan membuka kembali unit nonaktif dengan riwayat serta
   assert.equal((await call('schedule?court='+form.court+'&day='+form.day)).status,404);
   assert.equal((await call('bookings',{...form,start:660,end:720})).status,409);
   const receipt=(await call('demo/whatsapp',{},booked.token)).data;
-  assert.equal(receipt.courtName,changes.name);assert.equal(receipt.amount,75000);
+  assert.equal(receipt.courtName,changes.name);assert.equal(receipt.price,75000);
   assert.equal((await call('demo/payment',{},booked.token)).data.state,'booked');
   assert.equal((await call('admin/courts/update',{...changes,active:true},'admin-key')).status,200);
   assert.equal((await call('bookings',{...form,start:660,end:720})).data.amount,90000);
@@ -151,4 +154,52 @@ test('Booking dan blok bersamaan hanya mengalokasikan slot satu kali',async t=>{
   const block={court:form.court,start:form.start,end:form.end,firstDay:form.day,weekly:false};
   const results=await Promise.all([call('bookings',form),call('admin/blocks',block,'admin-key')]);
   assert.deepEqual(results.map(r=>r.status).sort(),[201,409]);
+});
+
+test('QRIS, kode unik, konfirmasi sudah bayar, ACC dan tolak admin dengan notifikasi WhatsApp',async t=>{
+  const {DB,call,form,env}=await fixture();
+  const sent=[],realFetch=globalThis.fetch;
+  globalThis.fetch=async(url,init)=>{sent.push({url,headers:init.headers,body:JSON.parse(init.body)});return Response.json({success:true,message:'ok'})};
+  t.after(()=>{globalThis.fetch=realFetch;DB.close()});
+  delete env.PAYMENT_INSTRUCTIONS;env.RJS_API_KEY='rjs-key';
+  assert.equal((await call('bookings',form)).status,503);
+  const png='data:image/png;base64,'+Buffer.from('qris-image').toString('base64');
+  assert.equal((await call('admin/qris',{image:png})).status,403);
+  assert.equal((await call('admin/qris',{image:'data:text/html;base64,AAAA'},'admin-key')).status,400);
+  const qris=(await call('admin/qris',{image:png},'admin-key')).data.qris;
+  const image=await app(new Request('http://booking.test'+qris),env);
+  assert.equal(image.headers.get('Content-Type'),'image/png');assert.equal(Buffer.from(await image.arrayBuffer()).toString(),'qris-image');
+
+  const first=(await call('bookings',form)).data,second=(await call('bookings',{...form,court:'voli-2'})).data;
+  for(const b of [first,second])assert.equal((await call('webhooks/whatsapp',{from:form.phone,text:b.otp},'wa-key')).status,200);
+  const [p1,p2]=await Promise.all([first,second].map(async b=>(await call('booking',undefined,b.token)).data));
+  assert.equal(p1.qris,qris);assert.notEqual(p1.amount,p2.amount);
+  assert.equal(sent.length,2);
+  assert.deepEqual([sent[0].url,sent[0].headers['x-api-key'],sent[0].body.sender,sent[0].body.nomor],['https://rjsgateway.pstx.my.id/api/send/number','rjs-key','hava','6281234567890']);
+  assert.equal(sent[0].body.mediaUrl,'http://booking.test'+qris);assert.ok(sent[0].body.teks.includes(p1.amount.toLocaleString('id-ID')));
+
+  assert.equal((await call('booking/paid',{},first.token)).data.state,'review');
+  assert.equal((await call('booking/paid',{},first.token)).status,200);
+  const queue=(await call('admin/payments',undefined,'admin-key')).data;
+  assert.deepEqual(queue.map(q=>q.state),['review','payment']);
+  assert.equal((await call('admin/confirm',{id:first.id,status:'paid',amount:p1.amount-1},'admin-key')).status,400);
+  const ok=(await call('admin/confirm',{id:first.id,status:'paid',amount:p1.amount},'admin-key')).data;
+  assert.deepEqual(ok,{accepted:true,notified:{sent:true}});
+  assert.equal((await call('booking',undefined,first.token)).data.state,'booked');
+  assert.ok(sent[2].body.teks.includes('sudah kami terima'));
+
+  assert.equal((await call('admin/reject',{id:second.id,reason:''},'admin-key')).status,400);
+  assert.equal((await call('admin/reject',{id:second.id,reason:'Dana belum masuk'},'admin-key')).data.rejected,true);
+  const rejected=(await call('booking',undefined,second.token)).data;
+  assert.deepEqual([rejected.state,rejected.note],['rejected','Dana belum masuk']);
+  assert.ok(sent[3].body.teks.includes('Dana belum masuk'));
+  assert.equal((await call('admin/reject',{id:second.id,reason:'Lagi'},'admin-key')).status,409);
+  assert.equal((await call('bookings',{...form,court:'voli-2'})).status,201);
+
+  globalThis.fetch=async()=>Response.json({success:false,message:'Sender tidak aktif'},{status:400});
+  const third=(await call('bookings',{...form,court:'padel-1'})).data;
+  await call('webhooks/whatsapp',{from:form.phone,text:third.otp},'wa-key');
+  const p3=(await call('booking',undefined,third.token)).data;
+  assert.equal(p3.state,'payment');
+  assert.deepEqual((await call('admin/confirm',{id:third.id,status:'paid',amount:p3.amount},'admin-key')).data.notified,{sent:false,reason:'Sender tidak aktif'});
 });

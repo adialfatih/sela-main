@@ -2,6 +2,30 @@ const rupiahRates = { voli: 75000, padel: 160000, badminton: 50000 };
 const uid = () => crypto.randomUUID().replaceAll("-", "");
 const phoneNumber = value => String(value ?? "").replace(/[\s()+-]/g, "").replace(/^0/, "62");
 const json = (data, status = 200) => Response.json(data, { status, headers: {"Cache-Control":"no-store"} });
+const PAY_MS = 15 * 60000, REVIEW_MS = 2 * 3600000, REVIEW_MIN_MS = 15 * 60000;
+const hhmm = m => [Math.floor(m/60),m%60].map(n=>String(n).padStart(2,"0")).join(".");
+const rupiah = v => "Rp"+Number(v).toLocaleString("id-ID");
+const dayText = d => new Date(d+"T12:00:00+07:00").toLocaleDateString("id-ID",{weekday:"long",day:"numeric",month:"long",year:"numeric",timeZone:"Asia/Jakarta"});
+const slotText = b => b.courtName+" · "+dayText(b.day)+" · "+hhmm(b.start)+"–"+hhmm(b.end)+" WIB";
+// Outbound WhatsApp through RJS Gateway. Never throws: callers report the result instead.
+async function sendWhatsApp(env, nomor, teks, mediaUrl) {
+  if (!env.RJS_API_KEY) return { sent:false, reason:"RJS_API_KEY belum diatur." };
+  try {
+    const response = await fetch(env.RJS_SEND_URL || "https://rjsgateway.pstx.my.id/api/send/number", {
+      method:"POST", headers:{"Content-Type":"application/json","x-api-key":env.RJS_API_KEY},
+      body:JSON.stringify({ sender:env.RJS_SENDER || "hava", nomor, teks, ...(mediaUrl && {mediaUrl}) }),
+      signal:AbortSignal.timeout(10000),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (response.ok && result.success === true) return { sent:true };
+    const reason = String(result.message || "Gateway membalas HTTP "+response.status+".");
+    console.error("RJS Gateway:", reason);
+    return { sent:false, reason };
+  } catch (error) {
+    console.error("RJS Gateway:", error.message);
+    return { sent:false, reason:"Gateway tidak dapat dihubungi." };
+  }
+}
 class ApiError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
@@ -25,7 +49,7 @@ async function verifyHava(request, raw, secret, now) {
   const bytes=Uint8Array.from(signature.slice(7).match(/../g),hex=>parseInt(hex,16));
   return crypto.subtle.verify("HMAC",key,bytes,encoder.encode(ts+"."+raw));
 }
-export async function api(request, env, catalog) {
+export async function api(request, env, catalog, ctx) {
   const url = new URL(request.url), path = url.pathname, db = env.DB;
   const now = Date.now(), demo = env.BOOKING_DEMO === "1";
   const stmt = (sql, ...args) => db.prepare(sql).bind(...args);
@@ -33,18 +57,38 @@ export async function api(request, env, catalog) {
   const one = (sql, ...args) => stmt(sql, ...args).first();
   const run = (sql, ...args) => stmt(sql, ...args).run();
   const today = new Date(now + 7*3600000).toISOString().slice(0,10);
-  const alive = "(state='booked' OR (state IN ('wa','payment') AND expires>?))";
-  const visible = b => b.state !== "booked" && b.expires <= now ? "expired" : b.state;
+  const alive = "(state='booked' OR (state IN ('wa','payment','review') AND expires>?))";
+  const visible = b => !["booked","rejected"].includes(b.state) && b.expires <= now ? "expired" : b.state;
+  const background = task => ctx?.waitUntil ? ctx.waitUntil(task) : task;
   const weekdayBit = daySql => `(1 << CAST(strftime('%w', ${daySql}) AS INTEGER))`;
   const appliesOn = daySql => `${daySql} >= first_day AND (last_day IS NULL OR ${daySql} <= last_day) AND (weekday_mask & ${weekdayBit(daySql)}) != 0`;
   const findBlock = `SELECT start,end FROM court_blocks, (SELECT ? AS requested_day)
     WHERE court=? AND demo=? AND ${appliesOn("requested_day")}`;
   const orderSelect = "SELECT b.*, c.name AS courtName FROM bookings b JOIN courts c ON c.id=b.court";
-  function view(b) {
+  const qrisPath = async () => { const row = await one("SELECT updated FROM settings WHERE key='qris'"); return row ? "/api/qris?v="+row.updated : null; };
+  async function view(b) {
     const state = visible(b);
     return { id:b.id, court:b.court, courtName:b.courtName, day:b.day, start:b.start, end:b.end, amount:b.amount, expires:b.expires, state,
       demo:!!b.demo, ...(state==="wa" && {otp:b.otp, waNumber:env.WA_NUMBER || ""}),
-      ...(state==="payment" && {instructions: b.demo ? "Simulasikan pembayaran untuk mencoba konfirmasi booking." : env.PAYMENT_INSTRUCTIONS}) };
+      ...(state==="payment" && {price:b.amount-b.code, code:b.code, qris:await qrisPath(),
+        instructions: b.demo ? "Simulasikan pembayaran untuk mencoba konfirmasi booking." : env.PAYMENT_INSTRUCTIONS || ""}),
+      ...(state==="rejected" && {note:b.note || ""}) };
+  }
+  // Unique code (Rp1–999) added to the price so a manual bank statement check can match the transfer.
+  async function uniqueCode(b) {
+    const pending = new Set((await all("SELECT amount FROM bookings WHERE state IN ('payment','review') AND expires>? AND demo=?",now,b.demo)).map(r=>r.amount));
+    for (let i = 0; i < 100; i++) { const code = 1 + Math.floor(Math.random()*999); if (!pending.has(b.amount+code)) return code; }
+    return 1 + Math.floor(Math.random()*999);
+  }
+  async function startPayment(b) {
+    const code = await uniqueCode(b);
+    return (await run("UPDATE bookings SET state='payment',expires=?,code=?,amount=amount+? WHERE id=? AND state='wa' AND expires>?",now+PAY_MS,code,code,b.id,now)).meta.changes;
+  }
+  async function notifyPayment(id, origin) {
+    const b = await one(orderSelect+" WHERE b.id=?",id), qris = await qrisPath();
+    return sendWhatsApp(env, b.phone, "Halo "+b.name+", nomor WhatsApp kamu sudah terverifikasi untuk booking *"+b.id+"*.\n\n"+slotText(b)+
+      "\n\nSilakan bayar tepat *"+rupiah(b.amount)+"* ("+rupiah(b.amount-b.code)+" + kode unik "+b.code+")"+(qris ? " dengan scan QRIS terlampir" : "")+
+      " dalam 15 menit. Nominal yang persis sama memudahkan kami mencocokkan pembayaranmu.\n\nSetelah membayar, tekan *Saya sudah bayar* di halaman booking.", qris && origin+qris);
   }
   function checkDay(day) {
     requireValue(typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day)) && new Date(day).toISOString().startsWith(day) && day >= today,400,"Pilih tanggal hari ini atau setelahnya.");
@@ -67,7 +111,7 @@ export async function api(request, env, catalog) {
         await db.batch(catalog.courts.map(c => stmt("INSERT OR IGNORE INTO courts(id,sport,name,rate) VALUES(?,?,?,?)", c.id,c.sportId,c.name,rupiahRates[c.sportId])));
       }
       if (path === "/api/admin/manage") return json({
-        sports: catalog.sports, courts: await all("SELECT * FROM courts ORDER BY rowid"),
+        sports: catalog.sports, courts: await all("SELECT * FROM courts ORDER BY rowid"), qris: await qrisPath(),
         blocks: await all("SELECT * FROM court_blocks WHERE demo=? AND (last_day IS NULL OR last_day>=?) ORDER BY first_day,start",Number(demo),today),
       });
       return json({sports:catalog.sports,courts:await all("SELECT * FROM courts WHERE active=1 ORDER BY rowid"),today,demo,opening:7*60,closing:22*60,interval:30});
@@ -92,7 +136,7 @@ export async function api(request, env, catalog) {
       const unit=await one("SELECT * FROM courts WHERE id=?",court);
       requireValue(unit?.active,409,"Unit lapangan sedang tidak tersedia.");
       requireValue(body.expectedRate===undefined || body.expectedRate===unit.rate,409,"Tarif lapangan berubah. Pilih Ubah jadwal untuk melihat harga terbaru.");
-      requireValue(demo || (/^\d{8,15}$/.test(env.WA_NUMBER || "") && env.WA_WEBHOOK_KEY && env.PAYMENT_INSTRUCTIONS && (env.ADMIN_KEY || env.PAYMENT_WEBHOOK_KEY)),503,"Booking belum dibuka. Pengelola perlu mengatur WhatsApp dan pembayaran.");
+      requireValue(demo || (/^\d{8,15}$/.test(env.WA_NUMBER || "") && env.WA_WEBHOOK_KEY && (env.PAYMENT_INSTRUCTIONS || await qrisPath()) && (env.ADMIN_KEY || env.PAYMENT_WEBHOOK_KEY)),503,"Booking belum dibuka. Pengelola perlu mengatur WhatsApp dan pembayaran.");
       const id="SM-"+uid().slice(0,12).toUpperCase(), token=uid(), otp="SMV-"+uid().slice(0,12).toUpperCase();
       const result=await run(`INSERT INTO bookings(id,token,court,day,start,end,name,phone,otp,state,expires,amount,demo)
         SELECT ?,?,id,?,?,?,?,?,?,'wa',?,rate * ? / 60,? FROM courts WHERE id=? AND active=1 AND rate=?
@@ -101,43 +145,84 @@ export async function api(request, env, catalog) {
         id,token,day,start,end,name,phone,otp,now+300000,end-start,Number(demo),court,unit.rate,
         court,day,Number(demo),end,start,now,day,court,Number(demo),end,start);
       requireValue(result.meta.changes===1,409,"Unit atau jam ini sudah tidak tersedia. Pilih jadwal lain.");
-      return json({token,...view(await one(orderSelect+" WHERE b.id=?",id))},201);
+      return json({token,...await view(await one(orderSelect+" WHERE b.id=?",id))},201);
     }
-    if (path === "/api/booking" || path.startsWith("/api/demo/")) {
+    if (path === "/api/booking" || path === "/api/booking/paid" || path.startsWith("/api/demo/")) {
       const token=(request.headers.get("Authorization") || "").replace(/^Bearer /,"");
       const b=await one(orderSelect+" WHERE b.token=?",token);
       requireValue(b,404,"Booking tidak ditemukan di perangkat ini.");
-      if (!post && path==="/api/booking") return json(view(b));
+      if (!post && path==="/api/booking") return json(await view(b));
+      if (post && path==="/api/booking/paid") {
+        // Customer says the transfer is done: hold the slot while the admin checks the bank statement.
+        const startsAt=Date.parse(b.day+"T00:00:00+07:00")+b.start*60000;
+        const until=Math.min(now+REVIEW_MS,Math.max(startsAt,now+REVIEW_MIN_MS));
+        const changed=(await run("UPDATE bookings SET state='review',expires=? WHERE id=? AND state='payment' AND expires>?",until,b.id,now)).meta.changes;
+        if (!changed) requireValue(b.state==="review",409,"Waktu pembayaran sudah habis. Hubungi pengelola jika sudah membayar.");
+        return json(await view(await one(orderSelect+" WHERE b.id=?",b.id)));
+      }
       requireValue(post && demo && b.demo,403,"Simulasi tidak tersedia.");
       const wa=path==="/api/demo/whatsapp";
       requireValue(wa || path==="/api/demo/payment",404,"Halaman tidak ditemukan.");
-      await run("UPDATE bookings SET state=?, expires=? WHERE id=? AND state=? AND expires>?",wa?"payment":"booked",wa?now+600000:b.expires,b.id,wa?"wa":"payment",now);
-      return json(view(await one(orderSelect+" WHERE b.id=?",b.id)));
+      if (wa) await startPayment(b);
+      else await run("UPDATE bookings SET state='booked' WHERE id=? AND state IN ('payment','review') AND expires>?",b.id,now);
+      return json(await view(await one(orderSelect+" WHERE b.id=?",b.id)));
     }
     if (post && path==="/api/webhooks/whatsapp") {
       requireValue(body.sender==="hava",403,"Agent WhatsApp tidak sesuai.");
       const b=await one("SELECT * FROM bookings WHERE otp=? AND phone=? AND demo=0",String(body.text || "").trim(),phoneNumber(body.from));
       requireValue(b,404,"Kode atau nomor pengirim tidak cocok.");
       if (b.state==="wa") {
-        const result=await run("UPDATE bookings SET state='payment',expires=? WHERE id=? AND state='wa' AND expires>?",now+600000,b.id,now);
-        if (!result.meta.changes) requireValue((await one("SELECT state FROM bookings WHERE id=?",b.id)).state!=="wa",409,"Waktu verifikasi habis.");
+        if (await startPayment(b)) await background(notifyPayment(b.id,url.origin));
+        else requireValue((await one("SELECT state FROM bookings WHERE id=?",b.id)).state!=="wa",409,"Waktu verifikasi habis.");
       }
       return json({accepted:true});
     }
     if (post && (path==="/api/webhooks/payment" || path==="/api/admin/confirm")) {
       const b=await one("SELECT * FROM bookings WHERE id=? AND demo=0",String(body.id || ""));
       requireValue(b,404,"Booking tidak ditemukan.");
-      requireValue(body.status==="paid" && body.amount===b.amount && typeof body.reference==="string" && body.reference.trim().length>0 && body.reference.length<=160,400,"Jumlah, status, atau referensi pembayaran tidak sesuai.");
-      if (b.state==="booked" && b.reference===body.reference) return json({accepted:true});
+      const manual=path==="/api/admin/confirm";
+      // The admin may confirm from the bank statement without a transaction reference.
+      const reference=manual ? (typeof body.reference==="string" && body.reference.trim() || "admin:"+b.id) : body.reference;
+      requireValue(body.status==="paid" && body.amount===b.amount && typeof reference==="string" && reference.trim().length>0 && reference.length<=160,400,"Jumlah, status, atau referensi pembayaran tidak sesuai.");
+      if (b.state==="booked" && b.reference===reference) return json({accepted:true});
       let changes;
       try {
-        changes=(await run("UPDATE bookings SET state='booked',reference=? WHERE id=? AND state='payment' AND expires>?",body.reference,b.id,now)).meta.changes;
+        changes=(await run("UPDATE bookings SET state='booked',reference=? WHERE id=? AND state IN ('payment','review') AND expires>?",reference,b.id,now)).meta.changes;
       } catch (e) { if (!String(e).includes("UNIQUE")) throw e; throw new ApiError(409,"Referensi pembayaran sudah digunakan."); }
       if (!changes) {
         const current=await one("SELECT state,reference FROM bookings WHERE id=?",b.id);
-        requireValue(current.state==="booked" && current.reference===body.reference,409,"Perlu rekonsiliasi. Periksa pembayaran dan ketersediaan sebelum mengembalikan dana.");
+        requireValue(current.state==="booked" && current.reference===reference,409,"Perlu rekonsiliasi. Periksa pembayaran dan ketersediaan sebelum mengembalikan dana.");
+        return json({accepted:true});
       }
-      return json({accepted:true});
+      const done=await one(orderSelect+" WHERE b.id=?",b.id);
+      const notice=sendWhatsApp(env,done.phone,"Pembayaran booking *"+done.id+"* sudah kami terima. ✅\n\n"+slotText(done)+"\nTotal "+rupiah(done.amount)+
+        "\n\nSampai jumpa di lapangan!");
+      if (!manual) { await background(notice); return json({accepted:true}); }
+      return json({accepted:true,notified:await notice});
+    }
+    if (post && path==="/api/admin/reject") {
+      const reason=typeof body.reason==="string" ? body.reason.trim() : "";
+      requireValue(reason.length>=3 && reason.length<=300,400,"Tulis alasan penolakan (3–300 karakter).");
+      const b=await one(orderSelect+" WHERE b.id=? AND b.demo=0",String(body.id || ""));
+      requireValue(b,404,"Booking tidak ditemukan.");
+      const changed=(await run("UPDATE bookings SET state='rejected',note=? WHERE id=? AND state IN ('payment','review')",reason,b.id)).meta.changes;
+      requireValue(changed===1,409,"Booking ini sudah tidak menunggu pembayaran.");
+      const notified=await sendWhatsApp(env,b.phone,"Maaf, pembayaran booking *"+b.id+"* belum dapat kami terima.\n\nAlasan: "+reason+
+        "\n\n"+slotText(b)+"\nSlot ini sudah dilepas. Jika kamu sudah membayar, hubungi pengelola dengan menyebut kode booking.");
+      return json({rejected:true,notified});
+    }
+    if (post && path==="/api/admin/qris") {
+      const match=/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(typeof body.image==="string" ? body.image : "");
+      requireValue(match && match[2].length<=1000000,400,"Unggah gambar PNG, JPG, atau WebP maksimal 700 KB.");
+      await run("INSERT INTO settings(key,value,updated) VALUES('qris',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated=excluded.updated",
+        JSON.stringify({type:match[1],data:match[2]}),now);
+      return json({qris:await qrisPath()});
+    }
+    if (!post && path==="/api/qris") {
+      const row=await one("SELECT value FROM settings WHERE key='qris'");
+      requireValue(row,404,"QRIS belum diunggah.");
+      const {type,data}=JSON.parse(row.value);
+      return new Response(Uint8Array.from(atob(data),c=>c.charCodeAt(0)),{headers:{"Content-Type":type,"Cache-Control":"public, max-age=86400","X-Content-Type-Options":"nosniff"}});
     }
     if (post && (path==="/api/admin/courts" || path==="/api/admin/courts/update")) {
       const name=typeof body.name==="string" ? body.name.trim() : "";
@@ -192,7 +277,9 @@ export async function api(request, env, catalog) {
       await run("DELETE FROM court_blocks WHERE id=? AND demo=?",body.id,Number(demo));
       return json({removed:true});
     }
-    if (!post && path==="/api/admin/payments") return json(await all("SELECT b.id,c.name AS court,b.day,b.start,b.end,b.amount,b.expires FROM bookings b JOIN courts c ON c.id=b.court WHERE b.state='payment' AND b.demo=0 AND b.expires>? ORDER BY b.expires",now));
+    if (!post && path==="/api/admin/payments") return json(await all(`SELECT b.id,c.name AS court,b.day,b.start,b.end,b.amount,b.code,b.expires,b.state,b.name,b.phone
+      FROM bookings b JOIN courts c ON c.id=b.court WHERE b.state IN ('payment','review') AND b.demo=0 AND b.expires>?
+      ORDER BY b.state='review' DESC, b.expires`,now));
     throw new ApiError(404,"Alamat tidak ditemukan.");
   } catch(error) {
     if (!(error instanceof ApiError)) console.error("Booking API:",error.message);

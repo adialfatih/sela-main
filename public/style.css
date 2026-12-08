@@ -156,8 +156,6 @@ button:active:not(:disabled),.lime:active { transform:translateY(1px) }
   .stageTrack i.done:last-of-type,.stageTrack i.done:has(+ i:not(.done)) { transform-origin:left; animation:advance .32s var(--ease) }
 }
 @keyframes advance { from { transform:scaleX(.12) } to { transform:scaleX(1) } }
-.cardBtn::after { content:""; position:absolute; inset:0; border-radius:12px }
-@media(hover:hover) { .card:hover .cardBtn { background:var(--sport) } }
 .cardBtn:active:not(:disabled) { transform:none }
 /* Horizontal chip rows: swipe on touch, no visible scrollbar */
 .scroller { display:flex; flex-wrap:nowrap; overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; scrollbar-width:none; scroll-snap-type:x proximity; -webkit-overflow-scrolling:touch }
@@ -196,3 +194,27 @@ button:active:not(:disabled),.lime:active { transform:translateY(1px) }
 /* Booking step 2: back icon + primary action in one row */
 .stepNav { display:flex; gap:10px; margin-top:8px }.stepNav .action { flex:1 }
 .iconBtn { flex:none; width:48px; padding:0 }
+/* Card actions: view schedule and book side by side */
+.cardActions { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:15px }
+.cardActions .cardBtn { margin-top:0 }
+.cardBtn.book { color:#fff; background:var(--ink) }
+@media(hover:hover) { .cardBtn.book:hover { color:var(--ink); background:var(--lime) } }
+/* Read-only schedule view */
+.legend { display:flex; gap:16px; margin:16px 0 8px; font-size:.85rem; font-weight:650; color:var(--muted) }
+.legend span { display:flex; align-items:center; gap:6px }.legend i { width:14px; height:14px; border-radius:4px; border:1px solid var(--line); background:#fff }
+.legend i.free { background:#eefdc9; border-color:#9cc72a }.legend i.taken { background:#e4e8ed }
+.viewGrid span.free { background:#eefdc9; border-color:#b9e05a }
+.viewGrid span.taken { color:#626b78; background:#e4e8ed; text-decoration:line-through }
+.viewGrid span.past { opacity:.4 }
+/* Payment step: QRIS, exact amount with highlighted unique code */
+.qris { margin:14px 0 10px; padding:14px; text-align:center; background:#fff; border:1px solid var(--line); border-radius:12px }
+.qris img { display:block; width:min(100%,290px); height:auto; margin:0 auto; border-radius:6px }
+.qris figcaption { margin-top:8px; font-size:.9rem }.qris a { font-weight:700; text-decoration:underline; text-underline-offset:3px }
+.payAmount { padding:14px 16px; border-radius:12px; color:#fff; background:var(--ink) }
+.payAmount small { display:block; color:#a9b8cc; font-size:.8rem; line-height:1.4 }
+.payAmount b { font-size:1.9rem; font-weight:850; letter-spacing:-.03em; font-variant-numeric:tabular-nums }
+.payAmount b span { margin-left:1px; padding:0 4px; border-radius:5px; color:var(--ink); background:var(--lime) }
+.payAmount .between { margin:2px 0 4px }
+.copyBtn { padding:7px 14px; border-radius:99px; font-size:.86rem; font-weight:700; color:var(--ink); background:var(--lime) }
+.reviewNote { display:flex; gap:10px; align-items:flex-start; color:var(--ink) }.reviewNote .ico { margin-top:2px; color:var(--green) }
+.rejectNote { border-left:5px solid #c2412d }

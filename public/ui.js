@@ -1,4 +1,4 @@
-import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261208.3';
+import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261208.5';
 const $ = id => document.getElementById(id);
 const paths = {
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
@@ -43,7 +43,7 @@ function cards(updateFilters=true){
  const matched=active.filter(s=>(filter==='all'||s.id===filter)&&(s.name.toLowerCase().includes(query)||data.courts.some(c=>c.sport===s.id&&c.name.toLowerCase().includes(query))));
  $('cards').innerHTML=matched.map(s=>{
  const courts=data.courts.filter(c=>c.sport===s.id),rate=Math.min(...courts.map(c=>c.rate));
- return '<article class="card" data-sport="'+esc(s.id)+'"><div class="cardPic"><img src="/katalog/'+esc(s.image)+'" alt="'+esc(s.alt)+'"><span class="unitTag">'+icon('court')+courts.length+' unit</span></div><div class="cardBody"><div class="cardTitle"><h3>'+esc(s.name)+'</h3><span>'+icon(s.id)+'</span></div><div class="price">Mulai <strong>'+money(rate)+'</strong> / jam</div><button class="cardBtn" data-open="'+esc(s.id)+'" aria-label="Lihat jadwal '+esc(s.name)+'">'+icon('calendar')+' Lihat jadwal</button></div></article>'}).join('')||'<p class="empty">Lapangan tidak ditemukan.</p>';
+ return '<article class="card" data-sport="'+esc(s.id)+'"><div class="cardPic"><img src="/katalog/'+esc(s.image)+'" alt="'+esc(s.alt)+'"><span class="unitTag">'+icon('court')+courts.length+' unit</span></div><div class="cardBody"><div class="cardTitle"><h3>'+esc(s.name)+'</h3><span>'+icon(s.id)+'</span></div><div class="price">Mulai <strong>'+money(rate)+'</strong> / jam</div><div class="cardActions"><button class="cardBtn" data-view="'+esc(s.id)+'" aria-label="Lihat jadwal '+esc(s.name)+'">'+icon('calendar')+' Lihat jadwal</button><button class="cardBtn book" data-open="'+esc(s.id)+'" aria-label="Booking '+esc(s.name)+'">'+icon('ticket')+' Booking</button></div></div></article>'}).join('')||'<p class="empty">Lapangan tidak ditemukan.</p>';
 }
 async function load(){
  data=await api('catalog');
@@ -59,7 +59,7 @@ $('filters').onclick=e=>{const b=e.target.closest('[data-sport]');if(b && filter
  b.scrollIntoView({block:'nearest',inline:'nearest',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
  cards(false);
 }};
-$('cards').onclick=e=>{const b=e.target.closest('[data-open]');if(b)schedule(b.dataset.open)};
+$('cards').onclick=e=>{const b=e.target.closest('[data-open],[data-view]');if(b)schedule(b.dataset.open||b.dataset.view,null,null,b.dataset.view?'view':'book')};
 const actionPhotos=new Set(['padel','voli','badminton']);
 let slides=[],currentSport='padel';
 function updateGallery(){
@@ -115,11 +115,11 @@ arena.addEventListener('pointerleave',()=>{arena.style.removeProperty('--px');ar
 $('close').onclick=()=>dialog.close();
 dialog.onclose=()=>{clearInterval(poll);revision++};
 dialog.onclick=e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()}};
-$('guide').onclick=()=>show('Panduan','<h2>Cara booking</h2><ol><li><p>Pilih unit, tanggal, dan jam bermain hingga 4 jam.</p></li><li><p>Isi nama dan nomor WhatsApp, lalu kirim kode dari nomor tersebut dalam 5 menit.</p></li><li><p>Bayar sesuai petunjuk dalam 10 menit. Setelah terverifikasi, kode booking tersimpan di Booking saya.</p></li></ol>');
+$('guide').onclick=()=>show('Panduan','<h2>Cara booking</h2><ol><li><p>Pilih unit, tanggal, dan jam bermain hingga 4 jam.</p></li><li><p>Isi nama dan nomor WhatsApp, lalu kirim kode dari nomor tersebut dalam 5 menit.</p></li><li><p>Scan QRIS dan bayar tepat sesuai nominal (termasuk kode unik) dalam 15 menit, lalu tekan Saya sudah bayar.</p></li><li><p>Admin mencocokkan pembayaran dan mengirim konfirmasi ke WhatsApp. Booking tersimpan di Booking saya.</p></li></ol>');
 $('footGuide').onclick=()=>$('guide').click();
-function schedule(sport,initialCourt,initialDay){
+function schedule(sport,initialCourt,initialDay,mode='book'){
  const courts=data.courts.filter(c=>c.sport===sport),s=data.sports.find(s=>s.id===sport);
- const version=show('Jadwal lapangan','<h2>'+esc(s.name)+'</h2><div class="pair"><label>Unit lapangan<select id="unit">'+courts.map(c=>opt(c.id,c.name)).join('')+'</select></label><label>Tanggal main<input type="date" id="day" min="'+today()+'"></label></div><div id="slots" aria-live="polite"></div>',1);
+ const version=show('Jadwal lapangan','<h2>'+esc(s.name)+'</h2><div class="pair"><label>Unit lapangan<select id="unit">'+courts.map(c=>opt(c.id,c.name)).join('')+'</select></label><label>Tanggal main<input type="date" id="day" min="'+today()+'"></label></div><div id="slots" aria-live="polite"></div>',mode==='view'?undefined:1);
  $('unit').value=initialCourt||courts[0].id;$('day').value=initialDay||today();
  let req=0;
  async function refresh(){
@@ -137,6 +137,14 @@ function schedule(sport,initialCourt,initialDay){
     const status={blocked:'Terpakai',booked:'Dibooking',held:'Sedang diproses'};
     const occupied=blocked.length?'<h3>Jadwal terisi</h3>'+blocked.map(b=>
       '<div class="listRow"><strong>'+clock(b.start)+' – '+clock(b.end)+'</strong><span class="status">'+status[b.status]+'</span></div>').join(''):'';
+    if(mode==='view'){
+      const cells=starts.map(m=>{const taken=blocked.some(b=>b.start<m+data.interval&&b.end>m),past=midnight+m*60000<=Date.now();
+        return '<span class="'+(taken?'taken':past?'past':'free')+'">'+clock(m)+'</span>'}).join('');
+      slot.innerHTML='<div class="legend"><span><i class="free"></i>Kosong</span><span><i class="taken"></i>Terisi</span></div><div class="timeGrid viewGrid">'+cells+'</div>'+occupied+
+        (free.length?'<button class="action full" id="toBook" type="button">'+icon('ticket')+' Booking di unit ini</button>':'<p class="info">Tidak ada slot tersedia. Pilih tanggal atau unit lain.</p>');
+      if(free.length)$('toBook').onclick=()=>schedule(sport,unit,day,'book');
+      return;
+    }
     if(!free.length){
       slot.innerHTML=occupied+'<p class="info">Tidak ada slot tersedia. Pilih tanggal atau unit lain.</p>';
       return;
@@ -190,18 +198,31 @@ function details(b,sport,rate){
  bindActions('back',async()=>{await load();const unit=data.courts.find(c=>c.id===b.court);if(unit)schedule(unit.sport,unit.id,b.day);else dialog.close()});
  bindForm('details',async fields=>{const order=await api('bookings',{body:{...b,...fields,expectedRate:rate}});try{keep(order.token)}catch{}receipt(order,order.token)});
 }
-const states={wa:'Menunggu WhatsApp',payment:'Menunggu pembayaran',booked:'Dibooking',expired:'Kedaluwarsa'};
+const states={wa:'Menunggu WhatsApp',payment:'Menunggu pembayaran',review:'Pembayaran dicek',booked:'Dibooking',rejected:'Pembayaran ditolak',expired:'Kedaluwarsa'};
+function amountMarkup(b){const text=money(b.amount);return b.code&&b.price%1000===0?esc(text.slice(0,-3))+'<span>'+esc(text.slice(-3))+'</span>':esc(text)}
 function receipt(b,token){
- const version=show(b.demo?'Simulasi booking':'Booking saya','<h2>'+esc(states[b.state])+'</h2>'+summary(b)+'<p class="hint">Kode booking <b>'+esc(b.id)+'</b></p><div id="nextStep"></div>',b.state==='wa'?3:b.state==='payment'?4:undefined);
+ const version=show(b.demo?'Simulasi booking':'Booking saya','<h2>'+esc(states[b.state])+'</h2>'+summary(b)+'<p class="hint">Kode booking <b>'+esc(b.id)+'</b></p><div id="nextStep"></div>',b.state==='wa'?3:['payment','review'].includes(b.state)?4:undefined);
  const step=$('nextStep');
  if(b.state==='booked'){step.innerHTML='<p class="info finish">'+icon('check')+'Jadwal bermain sudah terkonfirmasi.</p>';return}
- if(b.state==='expired'){step.innerHTML='<p>Waktu konfirmasi habis dan slot telah dilepas. Jika sudah transfer, hubungi pengelola dengan kode booking.</p><button id="again" class="action full">Pilih jadwal lagi</button>';const c=data.courts.find(c=>c.id===b.court);if(c)$('again').onclick=()=>schedule(c.sport,c.id);else $('again').onclick=()=>{dialog.close();location.hash='lapangan'};return}
- step.innerHTML=(b.state==='wa'?'<p>Kirim kode berikut dari nomor WhatsApp yang didaftarkan.</p><div class="info otp">'+esc(b.otp)+'</div>':'<h3>Petunjuk pembayaran</h3><p style="white-space:pre-line">'+esc(b.instructions)+'</p>')+'<p class="hint">Sisa waktu <b id="remaining"></b></p>';
- if(b.demo){step.insertAdjacentHTML('beforeend','<button id="simulate" class="action full">'+(b.state==='wa'?'Simulasikan verifikasi WhatsApp':'Simulasikan pembayaran')+'</button>');bindActions('simulate',async()=>{const next=await api('demo/'+(b.state==='wa'?'whatsapp':'payment'),{body:{},token});if(revision===version)receipt(next,token)})}
+ if(b.state==='expired'||b.state==='rejected'){
+  step.innerHTML=(b.state==='rejected'?'<div class="info rejectNote"><strong>Alasan</strong>'+esc(b.note)+'</div><p>Slot sudah dilepas. Jika kamu sudah membayar, hubungi pengelola dengan menyebut kode booking.</p>':'<p>Waktu konfirmasi habis dan slot telah dilepas. Jika sudah transfer, hubungi pengelola dengan kode booking.</p>')+'<button id="again" class="action full">Pilih jadwal lagi</button>';
+  const c=data.courts.find(c=>c.id===b.court);
+  $('again').onclick=c?()=>schedule(c.sport,c.id):()=>{dialog.close();location.hash='lapangan'};return;
+ }
+ if(b.state==='wa')step.innerHTML='<p>Kirim kode berikut dari nomor WhatsApp yang didaftarkan.</p><div class="info otp">'+esc(b.otp)+'</div><p class="hint">Sisa waktu <b id="remaining"></b></p>';
+ else if(b.state==='payment'){
+  step.innerHTML=(b.qris?'<figure class="qris"><img src="'+esc(b.qris)+'" alt="Kode QRIS pembayaran"><figcaption><a href="'+esc(b.qris)+'" download="qris-sela-main">Simpan gambar QRIS</a></figcaption></figure>':'')+
+   '<div class="payAmount"><small>Bayar tepat</small><div class="between"><b>'+amountMarkup(b)+'</b><button type="button" id="copyAmount" class="copyBtn">Salin</button></div>'+
+   (b.code?'<small>'+money(b.price)+' + kode unik '+b.code+'. Nominal harus persis agar mudah dicocokkan.</small>':'')+'</div>'+
+   (b.instructions?'<p style="white-space:pre-line">'+esc(b.instructions)+'</p>':'')+'<p class="hint">Sisa waktu bayar <b id="remaining"></b></p>';
+  $('copyAmount').onclick=async e=>{try{await navigator.clipboard.writeText(String(b.amount));e.currentTarget.textContent='Tersalin'}catch{e.currentTarget.textContent=String(b.amount)}};
+ }else step.innerHTML='<div class="info reviewNote">'+icon('clock')+'<span>Terima kasih. Admin sedang mencocokkan pembayaran <b>'+money(b.amount)+'</b>. Konfirmasi akan dikirim ke WhatsApp kamu.</span></div>';
+ if(b.demo&&b.state!=='review'){step.insertAdjacentHTML('beforeend','<button id="simulate" class="action full">'+(b.state==='wa'?'Simulasikan verifikasi WhatsApp':'Simulasikan pembayaran')+'</button>');bindActions('simulate',async()=>{const next=await api('demo/'+(b.state==='wa'?'whatsapp':'payment'),{body:{},token});if(revision===version)receipt(next,token)})}
  else if(b.state==='wa')step.insertAdjacentHTML('beforeend','<a class="action full" target="_blank" rel="noopener" href="https://wa.me/'+encodeURIComponent(b.waNumber)+'?text='+encodeURIComponent(b.otp)+'">Kirim kode via WhatsApp</a>');
+ else if(b.state==='payment'){step.insertAdjacentHTML('beforeend','<button id="paid" class="action full">'+icon('check')+' Saya sudah bayar</button>');bindActions('paid',async()=>{const next=await api('booking/paid',{body:{},token});if(revision===version)receipt(next,token)})}
  let checking=false,ticks=0;
- function tick(){const seconds=Math.max(0,Math.ceil((b.expires-Date.now())/1000));$('remaining').textContent=Math.floor(seconds/60)+' menit '+seconds%60+' detik';return seconds}
- tick();poll=setInterval(async()=>{const left=tick();if(checking||(++ticks%3!==0&&left>0))return;checking=true;try{const next=await api('booking',{token});if(revision===version&&next.state!==b.state)receipt(next,token)}catch(e){if(revision===version)warn(e.message)}finally{checking=false}},1000);
+ function tick(){const seconds=Math.max(0,Math.ceil((b.expires-Date.now())/1000)),left=$('remaining');if(left)left.textContent=Math.floor(seconds/60)+' menit '+seconds%60+' detik';return seconds}
+ tick();poll=setInterval(async()=>{const left=tick();if(checking||(++ticks%(b.state==='review'?10:3)!==0&&left>0))return;checking=true;try{const next=await api('booking',{token});if(revision===version&&next.state!==b.state)receipt(next,token)}catch(e){if(revision===version)warn(e.message)}finally{checking=false}},1000);
 }
 $('mine').onclick=async()=>{
  const version=show('Booking saya','<h2>Booking saya</h2><p>Riwayat booking pada perangkat ini.</p><div id="orders">Memuat…</div>');

@@ -9,6 +9,8 @@ export const bookings = sqliteTable("bookings", {
   day: text().notNull(), start: integer().notNull(), end: integer().notNull(), name: text().notNull(),
   phone: text().notNull(), otp: text().notNull().unique(), state: text().notNull(), expires: integer().notNull(),
   amount: integer().notNull(), reference: text().unique(), demo: integer().notNull(),
+  // Unique code (Rp1–999) included in amount once WhatsApp is verified; note holds the rejection reason.
+  code: integer().notNull().default(0), note: text(),
 }, (t) => [index("schedule_idx").on(t.court, t.day, t.start)]);
 
 export const courtBlocks = sqliteTable("court_blocks", {
@@ -23,3 +25,8 @@ export const courtBlocks = sqliteTable("court_blocks", {
   weekly: integer().notNull(),
   demo: integer().notNull(),
 }, (table) => [index("court_blocks_by_court").on(table.court, table.demo, table.first_day)]);
+
+// Key-value settings managed from the admin console, e.g. the QRIS image.
+export const settings = sqliteTable("settings", {
+  key: text().primaryKey(), value: text().notNull(), updated: integer().notNull(),
+});

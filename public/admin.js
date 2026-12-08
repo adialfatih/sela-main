@@ -1,4 +1,4 @@
-import { api, clock, dateLabel, esc, money, opt, today } from './common.js?v=20261208.3';
+import { api, clock, dateLabel, esc, money, opt, today } from './common.js?v=20261208.5';
 
 const $ = id => document.getElementById(id);
 const days = ['Minggu','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'];
@@ -7,6 +7,7 @@ const sections = {
   courts: ['Daftar unit lapangan','Tambah lapangan'],
   blocks: ['Slot terpakai','Tambah slot'],
   payments: ['Pembayaran menunggu konfirmasi','Muat ulang'],
+  qris: ['QRIS pembayaran','Unggah QRIS'],
 };
 let key, data, payments, tab='courts', revision=0;
 const editor=$('editor'), form=$('editForm');
@@ -51,10 +52,15 @@ function render() {
   }else if(tab==='blocks'){
     rows=data.blocks.map(b=>record(blockText(b),'remove',b.id,'Hapus'));
     empty='Belum ada slot terpakai yang berlaku.';
-  }else{
-    rows=payments.map(b=>record('<b>'+esc(b.id)+' · '+money(b.amount)+'</b><small>'+esc(b.court)+' · '+
-      esc(dateLabel(b.day))+' · '+clock(b.start)+'–'+clock(b.end)+' WIB</small>','pay',b.id,'Periksa'));
+  }else if(tab==='payments'){
+    rows=payments.map(b=>record('<b>'+money(b.amount)+' · '+esc(b.name)+'</b><small>'+esc(b.id)+' · '+esc(b.court)+' · '+
+      esc(dateLabel(b.day))+' · '+clock(b.start)+'–'+clock(b.end)+' WIB</small>','pay',b.id,'Periksa',
+      '<span class="pill'+(b.state==='review'?'':' wait')+'">'+(b.state==='review'?'Sudah bayar':'Belum bayar')+'</span>'));
     empty='Belum ada pembayaran menunggu konfirmasi.';
+  }else{
+    $('entries').innerHTML=data.qris?'<figure class="qrisAdmin"><img src="'+esc(data.qris)+'" alt="QRIS yang tampil ke pelanggan"><figcaption>Tampil di halaman pembayaran dan dikirim lewat WhatsApp setelah nomor pelanggan terverifikasi.</figcaption></figure>'
+      :'<p class="empty">QRIS belum diunggah. Pelanggan belum bisa membayar sampai gambar QRIS tersedia.</p>';
+    return;
   }
   $('entries').innerHTML=rows.length?'<ul class="records">'+rows.join('')+'</ul>':'<p class="empty">'+empty+'</p>';
 }
@@ -100,13 +106,14 @@ function edit(title,html,submitLabel,save,success) {
     const button=form.querySelector('[type=submit]');
     const fields=new FormData(form);
     button.disabled=true;$('editError').hidden=true;
+    let result;
     try{
-      await save(fields);
+      result=await save(fields);
     }catch(e){
       $('editError').textContent=e.message;$('editError').hidden=false;button.disabled=false;return;
     }
-    editor.close();message(success);
-    try{await refresh()}catch(e){if(key)message(success+' Daftar belum diperbarui. '+e.message,true)}
+    const done=typeof success==='function'?success(result):success;editor.close();message(done);
+    try{await refresh()}catch(e){if(key)message(done+' Daftar belum diperbarui. '+e.message,true)}
   };
 }
 $('closeEditor').onclick=()=>editor.close();
@@ -157,11 +164,42 @@ function removeBlock(block) {
     (block.weekly?'Semua pengulangan dalam aturan ini akan dihapus.':'Jam ini akan dibuka kembali untuk booking.')+'</p>',
     'Hapus slot',()=>call('blocks/remove',{id:block.id}),'Slot terpakai dihapus.');
 }
+const whatsappNote=r=>r?.notified?.sent?' WhatsApp terkirim ke pelanggan.':' WhatsApp tidak terkirim'+(r?.notified?.reason?': '+r.notified.reason:'.');
 function confirmPayment(payment) {
-  edit('Konfirmasi pembayaran','<div class="info"><strong>'+esc(payment.id)+'</strong>'+money(payment.amount)+'</div>'+
-    '<label>Referensi mutasi masuk<input name="reference" required maxlength="160"></label>','Konfirmasi dana diterima',
-    fields=>call('confirm',{id:payment.id,amount:payment.amount,status:'paid',reference:fields.get('reference')}),
-    'Pembayaran dikonfirmasi.');
+  const text=money(payment.amount);
+  edit('Periksa pembayaran','<div class="info payCheck"><strong>'+esc(payment.name)+' · '+esc(payment.phone)+'</strong>'+esc(payment.court)+' · '+
+    esc(dateLabel(payment.day))+' · '+clock(payment.start)+'–'+clock(payment.end)+' WIB<br>Kode booking '+esc(payment.id)+
+    '<div class="payExact">'+((payment.amount-payment.code)%1000===0?esc(text.slice(0,-3))+'<span>'+esc(text.slice(-3))+'</span>':esc(text))+'</div><small>'+money(payment.amount-payment.code)+' + kode unik '+payment.code+' · '+
+    (payment.state==='review'?'pelanggan menyatakan sudah bayar':'pelanggan belum menekan Saya sudah bayar')+'</small></div>'+
+    '<label>Catatan mutasi (opsional)<input name="reference" maxlength="160" placeholder="Contoh: QRIS 14.05 a.n. pelanggan"></label>'+
+    '<label>Alasan jika ditolak<textarea name="reason" maxlength="300" rows="2" placeholder="Dikirim ke WhatsApp pelanggan"></textarea></label>',
+    'ACC · dana diterima',
+    fields=>call('confirm',{id:payment.id,amount:payment.amount,status:'paid',reference:fields.get('reference').trim()}),
+    r=>'Pembayaran dikonfirmasi.'+whatsappNote(r));
+  form.insertAdjacentHTML('beforeend','<button type="button" class="light full danger" id="reject">Tolak pembayaran</button>');
+  $('reject').onclick=async()=>{
+    const reason=form.elements.reason.value.trim(),button=$('reject');
+    if(reason.length<3){$('editError').textContent='Tulis alasan penolakan untuk pelanggan.';$('editError').hidden=false;form.elements.reason.focus();return}
+    button.disabled=true;$('editError').hidden=true;
+    try{
+      const r=await call('reject',{id:payment.id,reason});
+      editor.close();message('Pembayaran ditolak dan slot dilepas.'+whatsappNote(r));
+    }catch(e){$('editError').textContent=e.message;$('editError').hidden=false;button.disabled=false;return}
+    try{await refresh()}catch(e){if(key)message(e.message,true)}
+  };
+}
+function readImage(file) {
+  return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('Gambar tidak dapat dibaca.'));reader.readAsDataURL(file)});
+}
+function qrisForm() {
+  edit('Unggah QRIS','<label>Gambar QRIS (PNG, JPG, atau WebP, maks. 700 KB)<input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label>'+
+    '<p class="hint">Gambar menggantikan QRIS sebelumnya. Pelanggan melihatnya setelah nomor WhatsApp terverifikasi.</p>',
+    'Simpan QRIS',async fields=>{
+      const file=fields.get('image');
+      if(!/^image\/(png|jpeg|webp)$/.test(file.type))throw new Error('Pilih gambar PNG, JPG, atau WebP.');
+      if(file.size>700*1024)throw new Error('Ukuran gambar maksimal 700 KB.');
+      return call('qris',{image:await readImage(file)});
+    },'QRIS tersimpan.');
 }
 $('entries').onclick=event=>{
   const button=event.target.closest('[data-action]');
@@ -174,5 +212,6 @@ $('entries').onclick=event=>{
 $('add').onclick=async()=>{
   if(tab==='courts')return courtForm();
   if(tab==='blocks')return blockForm();
+  if(tab==='qris')return qrisForm();
   try{await refresh();message('Daftar pembayaran diperbarui.')}catch(e){message(e.message,true)}
 };

@@ -47,7 +47,7 @@ if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url))
   http.createServer(async(req,res)=>{
     try{
       const parts=[];let size=0;
-      for await(const chunk of req){size+=chunk.length;if(size>32768){res.writeHead(413);res.end();return}parts.push(chunk)}
+      for await(const chunk of req){size+=chunk.length;if(size>2097152){res.writeHead(413);res.end();return}parts.push(chunk)}
       const response=await app(new Request(new URL(req.url,'http://localhost'),{method:req.method,headers:req.headers,...(parts.length&&{body:Buffer.concat(parts)})}),env);
       res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()));
     }catch{res.writeHead(500);res.end('Server sedang terkendala.')}

@@ -33,3 +33,10 @@
   .gatePhoto:before { height:150px; clip-path:none; background-position:center 30% }.gateBody { padding:22px }
   .gate h1 em { display:inline }.record-main { min-width:125px }.consoleBanner:after { left:65% }
 }
+.pill.wait { background:#fff1c9; color:#6b4b00 }
+.payExact { margin:10px 0 2px; font-size:1.7rem; font-weight:850; letter-spacing:-.03em; font-variant-numeric:tabular-nums }
+.payExact span { margin-left:1px; padding:0 4px; border-radius:5px; background:var(--lime) }.payCheck small { color:var(--muted) }
+textarea { width:100%; min-width:0; border:1px solid #bbc5d0; border-radius:7px; padding:10px 12px; font:inherit; color:var(--ink); background:white; resize:vertical }
+.danger { color:#8e271c; border-color:#f0c4b8 }
+.qrisAdmin { margin:0; padding:18px; max-width:340px; background:#fff; border:1px solid var(--line); border-radius:12px }
+.qrisAdmin img { display:block; width:100%; height:auto; border-radius:6px }.qrisAdmin figcaption { margin-top:10px; font-size:.9rem; color:var(--muted) }

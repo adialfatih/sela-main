@@ -15,6 +15,13 @@
       "when": 1796711237293,
       "tag": "0001_court_management",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796745094645,
+      "tag": "0002_qris_review",
+      "breakpoints": true
     }
   ]
 }
