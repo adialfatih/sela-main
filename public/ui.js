@@ -1,4 +1,4 @@
-import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261209.1';
+import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261209.2';
 const $ = id => document.getElementById(id);
 const paths = {
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
@@ -120,10 +120,21 @@ dialog.onclose=()=>{clearInterval(poll);revision++};
 dialog.onclick=e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()}};
 $('guide').onclick=()=>show('Panduan','<h2>Cara booking</h2><ol><li><p>Pilih unit, tanggal (hari ini sampai 6 hari ke depan), dan jam bermain hingga 4 jam. Satu nomor dan satu perangkat hanya bisa booking sekali per tanggal.</p></li><li><p>Isi nama dan nomor WhatsApp, lalu kirim kode dari nomor tersebut dalam 5 menit.</p></li><li><p>Scan QRIS dan bayar tepat sesuai nominal (termasuk kode unik) dalam 15 menit, lalu tekan Saya sudah bayar.</p></li><li><p>Admin mencocokkan pembayaran dan mengirim konfirmasi ke WhatsApp. Booking tersimpan di Booking saya.</p></li></ol>');
 $('footGuide').onclick=()=>$('guide').click();
+// Bookable dates only (today … lastDay), as tiles: native date pickers ignore max on some phones.
+function dayPicker(){
+ const start=today(),last=data.lastDay||start,tiles=[];
+ for(let d=start;d<=last&&tiles.length<31;d=new Date(Date.parse(d)+86400000).toISOString().slice(0,10)){
+   const at=new Date(d+'T12:00:00+07:00'),part=o=>at.toLocaleDateString('id-ID',{...o,timeZone:'Asia/Jakarta'});
+   tiles.push('<label><input class="sr" type="radio" name="day" value="'+d+'" aria-label="'+esc(dateLabel(d))+'"><span><small>'+(d===start?'Hari ini':esc(part({weekday:'short'})))+'</small><b>'+esc(part({day:'numeric'}))+'</b><small>'+esc(part({month:'short'}))+'</small></span></label>');
+ }
+ return '<div id="dayPick" class="dayPick"><fieldset><legend>Tanggal main</legend><div class="dayRow scroller">'+tiles.join('')+'</div></fieldset><input type="hidden" id="day"></div>';
+}
 function schedule(sport,initialCourt,initialDay,mode='book'){
  const courts=data.courts.filter(c=>c.sport===sport),s=data.sports.find(s=>s.id===sport);
- const version=show('Jadwal lapangan','<h2>'+esc(s.name)+'</h2><div class="pair"><label>Unit lapangan<select id="unit">'+courts.map(c=>opt(c.id,c.name)).join('')+'</select></label><label>Tanggal main<input type="date" id="day" min="'+today()+'" max="'+esc(data.lastDay||'')+'"></label></div><div id="slots" aria-live="polite"></div>',mode==='view'?undefined:1);
- $('unit').value=initialCourt||courts[0].id;$('day').value=initialDay&&(!data.lastDay||initialDay<=data.lastDay)?initialDay:today();
+ const version=show('Jadwal lapangan','<h2>'+esc(s.name)+'</h2><label>Unit lapangan<select id="unit">'+courts.map(c=>opt(c.id,c.name)).join('')+'</select></label>'+dayPicker()+'<div id="slots" aria-live="polite"></div>',mode==='view'?undefined:1);
+ $('unit').value=initialCourt||courts[0].id;
+ const pick=$('dayPick').querySelectorAll('input[name=day]'),first=[...pick].find(r=>r.value===initialDay)||pick[0];
+ first.checked=true;$('day').value=first.value;first.parentElement.scrollIntoView?.({block:'nearest',inline:'nearest'});
  let req=0;
  async function refresh(){
    const serial=++req,unit=$('unit').value,day=$('day').value,slot=$('slots');
@@ -193,7 +204,7 @@ function schedule(sport,initialCourt,initialDay,mode='book'){
     bindForm('times',async v=>details({court:unit,day,start:+v.start,end:+v.start+Number(range.value)},sport,rate));
    }catch(e){if(version===revision&&serial===req)slot.textContent=e.message}
  }
- $('unit').onchange=refresh;$('day').onchange=refresh;refresh();
+ $('unit').onchange=refresh;$('dayPick').onchange=e=>{$('day').value=e.target.value;refresh()};refresh();
 }
 function summary(b){return '<div class="info ticketSummary"><strong>'+esc(b.courtName || unitName(b.court))+'</strong>'+esc(dateLabel(b.day))+' · '+clock(b.start)+'–'+clock(b.end)+' WIB<br>Total <b>'+money(b.amount)+'</b></div>'}
 function details(b,sport,rate){
