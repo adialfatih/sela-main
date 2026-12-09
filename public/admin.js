@@ -1,4 +1,4 @@
-import { api, clock, dateLabel, esc, money, opt, today } from './common.js?v=20261209.8';
+import { api, clock, dateLabel, esc, money, opt, today } from './common.js?v=20261209.9';
 
 const $ = id => document.getElementById(id);
 const days = ['Minggu','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'];
@@ -9,8 +9,12 @@ const sections = {
   payments: ['Pembayaran menunggu konfirmasi','Muat ulang'],
   qris: ['QRIS pembayaran','Unggah QRIS'],
   promo: ['Promo gratis','Atur gratis'],
+  admins: ['Daftar admin','Tambah admin'],
 };
-let key, data, payments, tab='courts', revision=0;
+let key, data, payments, admins=[], tab='courts', revision=0, waTimer;
+// WhatsApp logins get a 12-hour session token, kept for this tab so a refresh does not log the admin out.
+const SESSION='csc-admin-session';
+const phoneText=p=>'0'+String(p).slice(2);
 const editor=$('editor'), form=$('editForm');
 const call=(path,body)=>api('admin/'+path,{body,token:key});
 const sport=id=>data.sports.find(item=>item.id===id);
@@ -34,8 +38,10 @@ function blockText(b) {
   return '<b>'+esc(unit(b.court).name)+' · '+clock(b.start)+'–'+clock(b.end)+' WIB</b><small>'+esc(period(b))+'</small>';
 }
 function render() {
-  const available=data.courts.filter(court=>court.active).length;
-  $('unitCount').textContent=available+' dari '+data.courts.length+' unit aktif';
+  const available=data.courts.filter(court=>court.active).length,superadmin=data.role==='super';
+  if(tab==='admins'&&!superadmin)tab='courts';
+  document.querySelector('[data-tab=admins]').hidden=!superadmin;
+  $('unitCount').textContent=available+' dari '+data.courts.length+' unit aktif · Masuk sebagai '+data.adminName;
   document.querySelectorAll('[data-tab]').forEach(button=>{
     if(button.dataset.tab===tab)button.setAttribute('aria-current','page');
     else button.removeAttribute('aria-current');
@@ -59,6 +65,10 @@ function render() {
       esc(dateLabel(b.day))+' · '+clock(b.start)+'–'+clock(b.end)+' WIB</small>','pay',b.id,'Periksa',
       '<span class="pill'+(b.state==='review'?'':' wait')+'">'+(b.state==='review'?'Sudah bayar':'Belum bayar')+'</span>'));
     empty='Belum ada pembayaran menunggu konfirmasi.';
+  }else if(tab==='admins'){
+    rows=admins.map(a=>record('<b>'+esc(a.name)+'</b><small>WhatsApp '+esc(phoneText(a.phone))+' · ditambahkan '+esc(dateLabel(new Date(a.created+7*3600000).toISOString().slice(0,10)))+'</small>',
+      'removeAdmin',a.id,'Hapus','<span class="pill">Admin</span>'));
+    empty='Belum ada admin. Admin yang ditambahkan bisa login dengan WhatsApp dan mengelola lapangan, slot, pembayaran, QRIS, dan promo gratis.';
   }else if(tab==='promo'){
     $('entries').innerHTML=promoCard();
     return;
@@ -72,13 +82,16 @@ function render() {
 async function refresh() {
   const current=++revision;
   const [manage,pending]=await Promise.all([call('manage'),call('payments')]);
+  const team=manage.role==='super'?await call('admins'):[];
   if(current!==revision)return false;
-  data=manage;payments=pending;
+  data=manage;payments=pending;admins=team;
   render();
   return true;
 }
 function logout() {
-  revision++;key=null;data=null;payments=null;tab='courts';
+  if(key&&sessionStorage.getItem(SESSION)===key)call('logout',{}).catch(()=>{});
+  sessionStorage.removeItem(SESSION);stopWa();
+  revision++;key=null;data=null;payments=null;admins=[];tab='courts';
   if(editor.open)editor.close();
   $('login').reset();$('entries').replaceChildren();$('workspace').hidden=true;$('logout').hidden=true;
   $('gate').hidden=false;message('');$('login').elements.key.focus();
@@ -89,11 +102,50 @@ $('login').onsubmit=async event=>{
   const login=event.currentTarget,button=login.querySelector('button');
   button.disabled=true;key=login.elements.key.value;
   try{
-    if(await refresh()){
-      login.reset();$('gate').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;message('');
-    }
+    if(await refresh()){login.reset();enter()}
   }catch(e){key=null;message(e.message,true)}finally{button.disabled=false}
 };
+function enter() {
+  stopWa();$('gate').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;message('');
+}
+function stopWa() {clearInterval(waTimer);waTimer=null;$('waStep').hidden=true;$('waStep').replaceChildren();$('waLogin').hidden=false}
+// Reverse OTP: show a code, the admin sends it from a WhatsApp number the superadmin registered.
+$('waLogin').onclick=async()=>{
+  const button=$('waLogin'),step=$('waStep');
+  button.disabled=true;message('');
+  let login;
+  try{login=await api('admin-login',{body:{}})}catch(e){message(e.message,true);button.disabled=false;return}
+  button.disabled=false;button.hidden=true;step.hidden=false;
+  step.innerHTML='<p>Kirim kode berikut dari nomor WhatsApp yang sudah didaftarkan superadmin.</p><div class="info otp">'+esc(login.otp)+'</div>'+
+    '<p class="hint">Sisa waktu <b id="waLeft"></b> · menunggu WhatsApp…</p>'+
+    '<a class="action full" target="_blank" rel="noopener" href="https://wa.me/'+encodeURIComponent(login.waNumber)+'?text='+encodeURIComponent(login.otp)+'">Kirim kode via WhatsApp</a>'+
+    '<button type="button" class="waBtn full" id="waCancel">Batal</button>';
+  $('waCancel').onclick=stopWa;
+  let ticks=0,checking=false;
+  const left=()=>{const ms=Math.max(0,login.expires-Date.now()),m=Math.floor(ms/60000),sec=Math.floor(ms/1000)%60;$('waLeft').textContent=m+':'+String(sec).padStart(2,'0');return ms};
+  left();
+  waTimer=setInterval(async()=>{
+    const ms=left();
+    if(checking||(++ticks%2&&ms>0))return;
+    checking=true;
+    try{
+      const status=await api('admin-login',{token:login.token});
+      if(!waTimer)return;
+      if(status.state==='ok'){
+        key=login.token;sessionStorage.setItem(SESSION,key);
+        if(await refresh())enter();
+      }else if(status.state==='expired'){
+        stopWa();message('Kode login kedaluwarsa. Tekan Login pakai WhatsApp untuk kode baru.',true);
+      }
+    }catch(e){if(waTimer)message(e.message,true)}finally{checking=false}
+  },1000);
+};
+(async()=>{
+  const saved=sessionStorage.getItem(SESSION);
+  if(!saved)return;
+  key=saved;
+  try{if(await refresh())enter()}catch{key=null;sessionStorage.removeItem(SESSION)}
+})();
 document.querySelector('.tabs').onclick=async event=>{
   const button=event.target.closest('[data-tab]');
   if(!button)return;
@@ -232,6 +284,18 @@ function promoForm() {
   };
   f.enabled.onchange=f.scope.onchange=f.from.onchange=f.to.onchange=note;note();
 }
+function adminForm() {
+  edit('Tambah admin',
+    '<label>Nama admin<input name="name" minlength="2" maxlength="60" required placeholder="Contoh: Budi"></label>'+
+    '<label>Nomor WhatsApp<input name="phone" type="tel" inputmode="tel" required placeholder="08…"></label>'+
+    '<p class="hint">Admin login dengan menekan Login pakai WhatsApp lalu mengirim kode dari nomor ini. Admin bisa mengelola lapangan, slot, pembayaran, QRIS, dan promo gratis, tetapi tidak bisa melihat atau menambah admin.</p>',
+    'Simpan admin',fields=>call('admins',{name:fields.get('name'),phone:fields.get('phone')}),'Admin ditambahkan.');
+}
+function removeAdmin(admin) {
+  edit('Hapus admin?','<div class="record-main info"><b>'+esc(admin.name)+'</b><small>WhatsApp '+esc(phoneText(admin.phone))+'</small></div>'+
+    '<p>Admin ini langsung keluar dari semua perangkat dan tidak bisa login lagi dengan WhatsApp.</p>',
+    'Hapus admin',()=>call('admins/remove',{id:admin.id}),'Admin dihapus.');
+}
 function minutes(hhmm) {const [hour,minute]=hhmm.split(':').map(Number);return hour*60+minute}
 function blockForm() {
   edit('Tambah slot terpakai',
@@ -308,6 +372,7 @@ $('entries').onclick=event=>{
   const {action,id}=button.dataset;
   if(action==='court')courtForm(unit(id));
   if(action==='rate')rateForm(unit(id));
+  if(action==='removeAdmin')removeAdmin(admins.find(a=>a.id===id));
   if(action==='remove')removeBlock(data.blocks.find(b=>b.id===id));
   if(action==='pay')confirmPayment(payments.find(b=>b.id===id));
 };
@@ -316,5 +381,6 @@ $('add').onclick=async()=>{
   if(tab==='blocks')return blockForm();
   if(tab==='qris')return qrisForm();
   if(tab==='promo')return promoForm();
+  if(tab==='admins')return adminForm();
   try{await refresh();message('Daftar pembayaran diperbarui.')}catch(e){message(e.message,true)}
 };

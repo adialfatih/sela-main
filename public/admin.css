@@ -54,3 +54,11 @@ textarea { width:100%; min-width:0; border:1px solid #bbc5d0; border-radius:7px;
 .promoCard { padding:18px; border:1px solid var(--line); border-radius:12px; background:white }
 .promoCard .between { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap }
 .promoCard p { margin:12px 0 0 }.promoCard p small { display:block; font-size:.82rem; color:var(--muted) }
+/* Login pakai WhatsApp */
+.orLine { display:flex; align-items:center; gap:10px; margin:16px 0 4px; color:#aab4c3; font-size:.85rem }
+.orLine:before,.orLine:after { content:""; flex:1; height:1px; background:#ffffff2e }
+.waBtn { padding:11px 16px; border:1px solid #ffffff59; border-radius:8px; color:white; font-weight:700; transition:background-color .2s }
+.waBtn:hover { background:#ffffff14 }
+.waStep { margin-top:6px }.waStep p { margin:10px 0 }.waStep .hint { color:#c4cdd9 }
+.waStep .otp { color:var(--ink); text-align:center; word-break:break-all }
+.waStep .action { display:block; text-align:center }

@@ -4,6 +4,8 @@ const uid = () => crypto.randomUUID().replaceAll("-", "");
 const phoneNumber = value => String(value ?? "").split("@")[0].replace(/\D/g, "").replace(/^0/, "62");
 const json = (data, status = 200) => Response.json(data, { status, headers: {"Cache-Control":"no-store"} });
 const PAY_MS = 15 * 60000, REVIEW_MS = 2 * 3600000, REVIEW_MIN_MS = 15 * 60000;
+const ADMIN_LOGIN_MS = 5 * 60000, ADMIN_SESSION_MS = 12 * 3600000;
+const sha256 = async text => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))].map(b => b.toString(16).padStart(2, "0")).join("");
 const hhmm = m => [Math.floor(m/60),m%60].map(n=>String(n).padStart(2,"0")).join(".");
 const rupiah = v => "Rp"+Number(v).toLocaleString("id-ID");
 const dayText = d => new Date(d+"T12:00:00+07:00").toLocaleDateString("id-ID",{weekday:"long",day:"numeric",month:"long",year:"numeric",timeZone:"Asia/Jakarta"});
@@ -133,7 +135,18 @@ export async function api(request, env, catalog, ctx) {
   try {
     const post = request.method === "POST";
     requireValue(post || request.method === "GET",405,"Metode tidak tersedia.");
-    if (path.startsWith("/api/admin/")) requireValue(await authorized(request,env.ADMIN_KEY),403,"Kunci admin tidak sesuai atau belum dikonfigurasi.");
+    // Superadmin: ADMIN_KEY. Admin: a session from a WhatsApp login by a number the superadmin registered.
+    let role=null, adminName="Superadmin", session=null;
+    if (path.startsWith("/api/admin/")) {
+      if (await authorized(request,env.ADMIN_KEY)) role="super";
+      else {
+        const token=(request.headers.get("Authorization") || "").replace(/^Bearer /,"");
+        session=/^[a-f0-9]{32}$/.test(token) ? await one("SELECT s.id,a.name FROM admin_sessions s JOIN admins a ON a.id=s.admin WHERE s.secret=? AND s.expires>?",await sha256(token),now) : null;
+        if (session) { role="admin"; adminName=session.name; }
+      }
+      requireValue(role,403,"Kunci admin tidak sesuai, sesi login sudah berakhir, atau belum dikonfigurasi.");
+      if (path.startsWith("/api/admin/admins")) requireValue(role==="super",403,"Menu admin hanya untuk superadmin.");
+    }
     const waHook=path==="/api/webhooks/whatsapp";
     if (path==="/api/webhooks/payment") requireValue(await authorized(request,env.PAYMENT_WEBHOOK_KEY),403,"Kredensial webhook tidak sesuai.");
     let body = {};
@@ -154,7 +167,7 @@ export async function api(request, env, catalog, ctx) {
         await db.batch(catalog.courts.map(c => stmt("INSERT OR IGNORE INTO courts(id,sport,name,rate) VALUES(?,?,?,?)", c.id,c.sportId,c.name,rupiahRates[c.sportId])));
       }
       if (path === "/api/admin/manage") return json({
-        sports: catalog.sports, courts: await all("SELECT * FROM courts ORDER BY rowid"), qris: await qrisPath(), promo: await promoSetting(), today,
+        sports: catalog.sports, courts: await all("SELECT * FROM courts ORDER BY rowid"), qris: await qrisPath(), promo: await promoSetting(), today, role, adminName,
         blocks: await all("SELECT * FROM court_blocks WHERE demo=? AND (last_day IS NULL OR last_day>=?) ORDER BY first_day,start",Number(demo),today),
       });
       const promo=await promoSetting();
@@ -169,6 +182,20 @@ export async function api(request, env, catalog, ctx) {
         FROM bookings WHERE court=? AND day=? AND demo=? AND ${alive}
         UNION ALL SELECT start,end,'blocked' FROM (${findBlock}) ORDER BY start`,
         court,day,Number(demo),now,day,court,Number(demo)));
+    }
+    if (path === "/api/admin-login") {
+      if (post) {
+        // Reverse OTP: the page shows a code; the admin sends it from a registered WhatsApp number.
+        requireValue(/^\d{8,15}$/.test(env.WA_NUMBER || "") && env.WA_WEBHOOK_KEY,503,"Login WhatsApp belum dapat dipakai. Gunakan kunci admin.");
+        await run("DELETE FROM admin_sessions WHERE expires<=?",now);
+        const token=uid(), otp="SMA-"+uid().slice(0,12).toUpperCase();
+        await run("INSERT INTO admin_sessions(id,secret,otp,admin,expires) VALUES(?,?,?,NULL,?)",uid(),await sha256(token),otp,now+ADMIN_LOGIN_MS);
+        return json({token,otp,waNumber:env.WA_NUMBER,expires:now+ADMIN_LOGIN_MS},201);
+      }
+      const token=(request.headers.get("Authorization") || "").replace(/^Bearer /,"");
+      const row=/^[a-f0-9]{32}$/.test(token) ? await one("SELECT s.expires,a.name FROM admin_sessions s LEFT JOIN admins a ON a.id=s.admin WHERE s.secret=?",await sha256(token)) : null;
+      if (!row || row.expires<=now) return json({state:"expired"});
+      return json(row.name ? {state:"ok",name:row.name} : {state:"wait",expires:row.expires});
     }
     if (post && path === "/api/bookings") {
       const {court,day,start,end}=body;
@@ -237,6 +264,23 @@ export async function api(request, env, catalog, ctx) {
       };
       if (!from || !text) await reply(400,"Data pengirim atau isi pesan tidak terbaca (field: "+Object.keys(body).join(",")+").",
         "❌ Verifikasi gagal: pesan kamu tidak terbaca. Kirim ulang kode verifikasi persis seperti yang tampil di aplikasi Cendana Sports Center.");
+      if (text.startsWith("SMA-")) {
+        const login=await one("SELECT id,admin,expires FROM admin_sessions WHERE otp=?",text);
+        if (!login || (!login.admin && login.expires<=now)) await reply(404,"Kode login admin tidak dikenal atau kedaluwarsa.",
+          "❌ Login admin gagal: kode tidak dikenali atau sudah kedaluwarsa. Buka lagi halaman Area pengelola dan kirim kode yang baru.");
+        const admin=await one("SELECT id,name FROM admins WHERE phone=?",from);
+        if (!admin) await reply(403,"Nomor pengirim bukan admin terdaftar.",
+          "❌ Login admin gagal: nomor WhatsApp ini belum terdaftar sebagai admin Cendana Sports Center. Minta superadmin untuk mendaftarkan nomormu.");
+        if (login.admin) {
+          if (login.admin!==admin.id) await reply(409,"Kode login sudah dipakai nomor lain.","❌ Login admin gagal: kode ini sudah dipakai. Buka lagi halaman Area pengelola untuk kode baru.");
+          await background(sendWhatsApp(env,from,"✅ Kode ini sudah dipakai untuk login. Silakan kembali ke halaman Area pengelola."));
+          return json({accepted:true});
+        }
+        const changed=(await run("UPDATE admin_sessions SET admin=?,expires=? WHERE id=? AND admin IS NULL AND expires>?",admin.id,now+ADMIN_SESSION_MS,login.id,now)).meta.changes;
+        if (!changed) await reply(409,"Kode login admin sudah dipakai.","❌ Login admin gagal: kode ini sudah dipakai atau kedaluwarsa. Buka lagi halaman Area pengelola untuk kode baru.");
+        await background(sendWhatsApp(env,from,"✅ Login admin berhasil. Halo "+admin.name+", silakan kembali ke halaman Area pengelola Cendana Sports Center.\n\nSesi berlaku 12 jam. Jika ini bukan kamu, segera hubungi superadmin."));
+        return json({accepted:true});
+      }
       const b=await one(orderSelect+" WHERE b.otp=? AND b.demo=0",text);
       if (!b) await reply(404,"Kode verifikasi tidak dikenal.",
         "❌ Verifikasi gagal: kode *"+text.slice(0,20)+"* tidak dikenali. Pastikan kode yang dikirim sama persis dengan yang tampil di aplikasi Cendana Sports Center.");
@@ -327,6 +371,24 @@ export async function api(request, env, catalog, ctx) {
       const value={enabled,from,to,courts:courts && [...new Set(courts)]};
       await run("INSERT INTO settings(key,value,updated) VALUES('promo',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated=excluded.updated",JSON.stringify(value),now);
       return json({promo:value});
+    }
+    if (!post && path==="/api/admin/admins") return json(await all("SELECT id,name,phone,created FROM admins ORDER BY created"));
+    if (post && path==="/api/admin/admins") {
+      const name=typeof body.name==="string" ? body.name.trim() : "", phone=phoneNumber(body.phone);
+      requireValue(name.length>=2 && name.length<=60 && /^62[1-9]\d{7,12}$/.test(phone),400,"Periksa nama admin (2–60 karakter) dan nomor WhatsApp Indonesia.");
+      const result=await run("INSERT OR IGNORE INTO admins(id,name,phone,created) VALUES(?,?,?,?)",uid(),name,phone,now);
+      requireValue(result.meta.changes===1,409,"Nomor WhatsApp ini sudah terdaftar sebagai admin.");
+      return json({created:true},201);
+    }
+    if (post && path==="/api/admin/admins/remove") {
+      requireValue(typeof body.id==="string",400,"Pilih admin.");
+      await run("DELETE FROM admin_sessions WHERE admin=?",body.id);
+      requireValue((await run("DELETE FROM admins WHERE id=?",body.id)).meta.changes===1,404,"Admin tidak ditemukan.");
+      return json({removed:true});
+    }
+    if (post && path==="/api/admin/logout") {
+      if (session) await run("DELETE FROM admin_sessions WHERE id=?",session.id);
+      return json({loggedOut:true});
     }
     if (post && path==="/api/admin/blocks") {
       const {court,start,end,firstDay,weekly}=body;

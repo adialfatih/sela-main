@@ -33,3 +33,15 @@ export const courtBlocks = sqliteTable("court_blocks", {
 export const settings = sqliteTable("settings", {
   key: text().primaryKey(), value: text().notNull(), updated: integer().notNull(),
 });
+
+// Admins added by the superadmin (ADMIN_KEY holder); they log in with a reverse WhatsApp OTP from their own number.
+export const admins = sqliteTable("admins", {
+  id: text().primaryKey(), name: text().notNull(), phone: text().notNull().unique(), created: integer().notNull(),
+});
+
+// One row per WhatsApp login attempt: admin is null until the code arrives from a registered number,
+// then the same (hashed) token is the admin's session until expires.
+export const adminSessions = sqliteTable("admin_sessions", {
+  id: text().primaryKey(), secret: text().notNull().unique(), otp: text().notNull().unique(),
+  admin: text().references(() => admins.id, { onDelete: "cascade" }), expires: integer().notNull(),
+}, (t) => [index("admin_sessions_admin").on(t.admin)]);

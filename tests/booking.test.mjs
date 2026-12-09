@@ -325,3 +325,58 @@ test('Promo gratis di mode demo: simulasi WhatsApp langsung booked',async t=>{
   assert.equal(b.amount,0);
   assert.equal((await call('demo/whatsapp',{},b.token)).data.state,'booked');
 });
+
+test('Superadmin mengelola admin; admin login lewat WhatsApp dan tidak bisa membuka menu admin',async t=>{
+  const {DB,call,form,env}=await fixture();
+  const sent=[],realFetch=globalThis.fetch;
+  globalThis.fetch=async(url,init)=>{sent.push(JSON.parse(init.body));return Response.json({success:true})};
+  t.after(()=>{globalThis.fetch=realFetch;DB.close()});
+  env.RJS_API_KEY='rjs-key';
+  const last=()=>sent.at(-1);
+
+  assert.equal((await call('admin/admins',{name:'Budi',phone:'081377770001'})).status,403);
+  assert.equal((await call('admin/admins',{name:'B',phone:'081377770001'},'admin-key')).status,400);
+  assert.equal((await call('admin/admins',{name:'Budi',phone:'081377770001'},'admin-key')).status,201);
+  assert.equal((await call('admin/admins',{name:'Budi lagi',phone:'+6281377770001'},'admin-key')).status,409);
+  const list=(await call('admin/admins',undefined,'admin-key')).data;
+  assert.deepEqual(list.map(a=>[a.name,a.phone]),[['Budi','6281377770001']]);
+  assert.equal((await call('admin/manage',undefined,'admin-key')).data.role,'super');
+
+  // Reverse OTP: unregistered numbers and unknown codes are refused, the registered number logs in.
+  const login=(await call('admin-login',{})).data;
+  assert.match(login.otp,/^SMA-[0-9A-F]{12}$/);assert.equal(login.waNumber,env.WA_NUMBER);
+  assert.equal((await call('admin-login',undefined,login.token)).data.state,'wait');
+  assert.equal((await call('admin/manage',undefined,login.token)).status,403);
+  assert.equal((await call('webhooks/whatsapp',{from:form.phone,text:login.otp},'wa-key')).status,403);
+  assert.equal(last().nomor,'6281234567890');assert.match(last().teks,/belum terdaftar sebagai admin/);
+  assert.equal((await call('webhooks/whatsapp',{from:'081377770001',text:'SMA-000000000000'},'wa-key')).status,404);
+  assert.match(last().teks,/tidak dikenali atau sudah kedaluwarsa/);
+  assert.equal((await call('admin-login',undefined,login.token)).data.state,'wait');
+  assert.equal((await call('webhooks/whatsapp',{from:'6281377770001@s.whatsapp.net',text:login.otp.toLowerCase()},'wa-key')).status,200);
+  assert.match(last().teks,/Login admin berhasil\. Halo Budi/);
+  assert.deepEqual((await call('admin-login',undefined,login.token)).data,{state:'ok',name:'Budi'});
+  assert.equal((await call('webhooks/whatsapp',{from:'081377770001',text:login.otp},'wa-key')).status,200);
+  assert.match(last().teks,/sudah dipakai untuk login/);
+
+  // The admin works the console but cannot see or change admins.
+  const manage=(await call('admin/manage',undefined,login.token)).data;
+  assert.equal(manage.role,'admin');assert.equal(manage.adminName,'Budi');
+  assert.equal((await call('admin/payments',undefined,login.token)).status,200);
+  assert.equal((await call('admin/promo',{enabled:false,from:form.day,to:form.day,courts:null},login.token)).status,200);
+  assert.equal((await call('admin/admins',undefined,login.token)).status,403);
+  assert.equal((await call('admin/admins',{name:'Susup',phone:'081377770002'},login.token)).status,403);
+  assert.equal((await call('admin/admins/remove',{id:list[0].id},login.token)).status,403);
+
+  // Expired login codes cannot be used; removing an admin or logging out ends the session.
+  const stale=(await call('admin-login',{})).data;
+  DB.prepare('UPDATE admin_sessions SET expires=1 WHERE otp=?').bind(stale.otp).run();
+  assert.equal((await call('webhooks/whatsapp',{from:'081377770001',text:stale.otp},'wa-key')).status,404);
+  assert.equal((await call('admin-login',undefined,stale.token)).data.state,'expired');
+  const second=(await call('admin-login',{})).data;
+  await call('webhooks/whatsapp',{from:'081377770001',text:second.otp},'wa-key');
+  assert.equal((await call('admin/logout',{},second.token)).status,200);
+  assert.equal((await call('admin/manage',undefined,second.token)).status,403);
+  assert.equal((await call('admin/admins/remove',{id:list[0].id},'admin-key')).status,200);
+  assert.equal((await call('admin/manage',undefined,login.token)).status,403);
+  assert.equal((await call('admin/admins',undefined,'admin-key')).data.length,0);
+});
