@@ -1,4 +1,4 @@
-import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261209.16';
+import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261209.17';
 const $ = id => document.getElementById(id);
 const paths = {
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
@@ -276,6 +276,9 @@ window.addEventListener('pageshow',event=>{if(event.persisted)load().catch(e=>{$
 
 // PWA: installable catalog. Outside the installed app, Chrome/Edge get an install popup (once per tab session);
 // iPhone/iPad get a bottom-right button and a popup explaining Share → Add to Home Screen in Safari.
+// Saklar popup pasang aplikasi + FAB iPhone. false = disembunyikan (permintaan client), true = tampil lagi.
+// Manifest dan service worker tetap aktif, jadi situs tetap bisa dipasang lewat menu browser.
+const INSTALL_PROMPT=false;
 const install=$('install'),fab=$('installFab');
 const standalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 const ua=navigator.userAgent,isIOS=/iPad|iPhone|iPod/.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
@@ -303,7 +306,7 @@ function installCard(){
   $('installLater').onclick=()=>install.close();
   $('installNow').onclick=async()=>{const prompt=deferredInstall;deferredInstall=null;install.close();prompt.prompt();try{await prompt.userChoice}catch{}};
 }
-if(!standalone()){
+if(!standalone()&&INSTALL_PROMPT){
   if(isIOS){fab.hidden=false;fab.onclick=iosGuide;if(firstTime('csc-install'))whenFree(iosGuide)}
   addEventListener('beforeinstallprompt',event=>{event.preventDefault();deferredInstall=event;if(firstTime('csc-install'))whenFree(installCard)});
 }

@@ -45,7 +45,7 @@ Hasil uji di staging dari HP Bos:
 | `server/api.mjs` | Logika bersama untuk booking, jadwal, admin, webhook WhatsApp, dan pembayaran. |
 | `server/local.mjs` / `server/cloudflare.mjs` | Server Node lokal dengan SQLite / entry point Worker staging. |
 | `public/` | Halaman pelanggan dan admin, JavaScript, CSS, font, dan gambar yang diterbitkan. |
-| `public/manifest.webmanifest`, `public/sw.js` | PWA katalog: manifest dan service worker (tanpa cache `/api/`). Popup pasang di `ui.js`: Chrome/Edge lewat `beforeinstallprompt`, iPhone/iPad lewat FAB + panduan Safari; tidak tampil di mode standalone. Naikkan `CACHE` di `sw.js` bila strategi cache berubah. |
+| `public/manifest.webmanifest`, `public/sw.js` | PWA katalog: manifest dan service worker (tanpa cache `/api/`). Popup pasang di `ui.js`: Chrome/Edge lewat `beforeinstallprompt`, iPhone/iPad lewat FAB + panduan Safari; tidak tampil di mode standalone. Saat ini dimatikan atas permintaan client lewat `INSTALL_PROMPT=false` di `ui.js`; ganti ke `true` untuk mengaktifkan lagi. Naikkan `CACHE` di `sw.js` bila strategi cache berubah. |
 | `db/schema.ts`, `drizzle/` | Skema dan riwayat migrasi untuk SQLite serta D1. |
 | `wrangler.jsonc` | Worker sela-main-staging, binding DB untuk sela-main-staging-db dan ASSETS untuk public/. |
 | `tests/booking.test.mjs` | Pengujian API termasuk benturan slot, verifikasi, kedaluwarsa, blok mingguan, QRIS, ACC/Tolak, balasan WA, dan kunci harian. |
