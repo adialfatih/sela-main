@@ -231,7 +231,7 @@ button:active:not(:disabled),.lime:active { transform:translateY(1px) }
 .dayRow input:checked+span small { color:var(--ink) }
 .dayRow input:focus-visible+span { outline:3px solid #527dff; outline-offset:2px }
 @media (max-width:660px) { dialog .dayRow { margin-inline:0; padding-inline:0; -webkit-mask-image:none; mask-image:none } }
-/* Brand Cendana Sports Center: logo di /brand/logo.svg (ganti file itu saat logo final di-ACC). */
+/* Brand Cendana Sports Center: logo di /brand/logo.webp, ikon tab di /brand/icon.png. */
 .brand { font-style:normal; letter-spacing:0; gap:10px }
 .brand .logo { width:40px; height:40px; object-fit:contain; flex:none }
 .brandName { display:flex; flex-direction:column; font-size:1.3rem; font-weight:900; letter-spacing:-.01em; line-height:1 }
@@ -259,3 +259,9 @@ button:active:not(:disabled),.lime:active { transform:translateY(1px) }
 header { position:sticky; top:0; z-index:50; box-shadow:0 1px 0 var(--line),0 6px 18px #1027470d }
 .catalog { scroll-margin-top:80px }
 @media(max-width:660px) { .catalog { scroll-margin-top:72px } }
+/* Logo final (melebar, sudah memuat nama): tanpa teks tambahan di header. */
+.brand .logo { width:auto; height:58px; aspect-ratio:720/354 }
+@media(max-width:660px) { .brand .logo { width:auto; height:50px } }
+/* Splash terang supaya figur pelari berwarna gelap pada logo tetap terlihat. */
+.splash #splash { background:#fff; color:var(--ink) }
+#splash img { width:min(340px,74vw); height:auto; aspect-ratio:720/354 }
