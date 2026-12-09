@@ -2,25 +2,30 @@
 
 Gunakan bahasa Indonesia, sapa pemilik proyek dengan “Bos”, dan gunakan nama Jarvis untuk diri sendiri. Jalankan perintah di bawah dari folder yang berisi `package.json` dan `wrangler.jsonc`.
 
-## Posisi proyek per 8 Desember 2026
+## Posisi proyek per 9 Desember 2026
 
-**Tugas berikutnya adalah menyambungkan pesan WhatsApp masuk untuk uji reverse OTP di staging.** Bos sudah menerbitkan [Worker staging](https://sela-main-staging.adisubuh9d.workers.dev/) dan melaporkan bahwa `GET /api/catalog` berhasil. Wrangler sudah mencatat ID database D1 di `wrangler.jsonc`. Verifikasi ini mencakup katalog. Belum ada konfirmasi uji booking dari awal sampai akhir melalui WhatsApp dan pembayaran di domain tersebut.
+**Alur booking riil sudah berjalan di staging sampai pembayaran dan ACC admin.** Staging melayani [Worker staging](https://sela-main-staging.adisubuh9d.workers.dev/) dan domain [play.rjs.web.id](https://play.rjs.web.id/) dari Worker yang sama. Setiap push ke `main` lolos GitHub Actions: tes API, migrasi D1 remote, lalu deploy.
 
-| Bagian | Sudah dikerjakan | Belum atau masih perlu dibuktikan |
+Hasil uji di staging dari HP Bos:
+
+- **8 Desember 2026:** kode verifikasi yang dikirim lewat WhatsApp diterima webhook Hava dengan tanda tangan HMAC yang valid. Booking berpindah dari `wa` ke `payment` dengan kode unik. QRIS dan nominal tampil di HP. **Saya sudah bayar** memindahkan booking ke `review`, lalu ACC dari `/admin` menjadikannya `booked`.
+- **9 Desember 2026:** Bos melaporkan alur sudah berjalan sampai pembayaran, dan RJS Gateway sudah berhasil mengirim pesan keluar setelah perbaikan di sisi gateway. Pesan keluar sebelumnya ditolak `bad-request`. Kunci satu booking per tanggal untuk tiap nomor/perangkat, pilihan 7 tanggal, dan label **Booked** pada jam terisi sudah diterbitkan dan disetujui Bos.
+
+| Bagian | Sudah terbukti di staging | Belum atau masih perlu dibuktikan |
 | --- | --- | --- |
-| Web pelanggan | Katalog tanpa login, galeri olahraga, jadwal per unit, pemilihan jam, harga, dan riwayat booking pada perangkat pemesan. Unit awal Voli-1, Voli-2, Padel-1, dan Badminton-1. | Uji alur lengkap dari browser HP di staging. |
-| Admin | Halaman `/admin` untuk tambah/edit unit, tarif, status aktif, blok sekali pakai atau mingguan, serta konfirmasi transfer. Gambar basket, tenis meja, dan futsal siap dipakai. | Akses admin serta konfigurasi secret staging belum dikonfirmasi. Tarif, jam operasional, dan petunjuk transfer riil perlu konfirmasi Bos sebelum dipakai untuk pelanggan. |
-| WhatsApp | Aplikasi membuat kode, membuka WhatsApp, memeriksa nomor pengirim dan kode melalui webhook, lalu menampilkan pembayaran setelah verifikasi. | Kontrak HMAC RJS Gateway sudah diterapkan untuk Hava. Satu pesan WA asli belum diuji. |
-| Pembayaran | QRIS statis (diunggah di admin) dengan nominal harga + kode unik, tombol Saya sudah bayar, ACC/Tolak admin dengan notifikasi WA via RJS Gateway. Endpoint webhook pembayaran tetap tersedia. | QRIS riil dan RJS_API_KEY belum dipasang di staging. Uji pembayaran dan kiriman WA di staging masih tertunda. |
-| Infrastruktur dan klien | Web berjalan lokal dengan SQLite dan di Cloudflare Workers dengan D1. API tersedia untuk klien lain. | Flutter merupakan rencana lanjutan. |
+| Web pelanggan | Katalog tanpa login, tombol Lihat jadwal dan Booking terpisah, 7 tombol tanggal (hari ini + 6 hari), jam terisi berlabel Booked, slider durasi, riwayat booking di perangkat pemesan. | Uji kunci harian dari dua perangkat dan dua nomor. Tampilan **Dibooking** pada perangkat kedua. |
+| Admin | Akses `/admin` dengan ADMIN_KEY, unggah QRIS, daftar Pembayaran, ACC. | Tolak pada booking riil. Tarif, jam operasional, dan QRIS final perlu konfirmasi Bos sebelum dibuka untuk pelanggan. |
+| WhatsApp | Webhook masuk Hava dengan HMAC, verifikasi nomor dan kode, perpindahan `wa` ke `payment`. Pesan keluar via RJS Gateway sudah terkirim. | Balasan untuk kode salah, nomor berbeda, dan kedaluwarsa pada WA asli. Diterimanya WA berisi QRIS, ACC, dan Tolak di HP pelanggan perlu dicatat satu per satu. |
+| Pembayaran | QRIS statis + kode unik, Saya sudah bayar ke `review`, ACC ke `booked`. | Tolak dan pelepasan slot. Rekonsiliasi pembayaran terlambat. Pembayaran otomatis belum dipilih. |
+| Infrastruktur dan klien | Cloudflare Workers + D1, migrasi sampai `0003_daily_limit`, deploy otomatis dari `main`. Server lokal dengan SQLite untuk demo dan tes. | Flutter merupakan rencana lanjutan. |
 
 ## Kerjakan berikutnya, sesuai urutan
 
-1. **Gunakan agent Hava.** Konfigurasikan hanya sender `hava` sesuai bagian Kontrak gateway di README. Pengaturan SiRumah–SIGAP dan agent lainnya terpisah.
-2. **Pastikan deployment penerima HMAC sudah sukses.** Worker memeriksa tanda tangan X-Sela atas body mentah, timestamp dan sender hava. Siapkan secret bersama yang baru untuk pasangan Hava–Sela Main.
-3. **Siapkan staging untuk alur riil.** Pertahankan `BOOKING_DEMO=0`. Untuk pengujian dengan QRIS manual, pastikan `WA_NUMBER` (format internasional, digit saja), `WA_WEBHOOK_KEY`, `RJS_API_KEY`, dan `ADMIN_KEY` telah diisi, lalu unggah QRIS dari tab QRIS di `/admin`. `PAYMENT_INSTRUCTIONS` opsional. Gunakan `npm run cf -- secret list` untuk melihat nama yang terpasang dan `npm run cf -- secret put NAMA_VARIABEL` untuk mengisi nilai yang diperlukan. Tanpa konfigurasi yang disyaratkan server, katalog bisa berhasil sementara `POST /api/bookings` mengembalikan 503. Untuk webhook pembayaran otomatis, gunakan `PAYMENT_WEBHOOK_KEY`.
-4. **Uji di HP dengan satu unit dan jam yang disepakati.** Buat booking, kirim kode dari nomor pemesan, dan pastikan halaman berpindah dari `wa` ke `payment`. Periksa bahwa nomor lain atau kode kedaluwarsa ditolak dan pengiriman ulang webhook tidak memperpanjang waktu bayar. Tekan Saya sudah bayar, lalu ACC melalui admin dan pastikan WA konfirmasi diterima. Uji juga Tolak pada booking lain. Pada perangkat kedua, jadwal harus menampilkan **Dibooking** beserta jamnya tanpa identitas pemesan. Slot tersebut harus menolak booking kedua, sedangkan unit lain tetap dapat dipesan.
-5. **Catat hasil aktual.** Setelah uji staging berhasil, perbarui status dokumen ini dengan tanggal dan langkah yang sudah terbukti. Jika Bos memilih pembayaran otomatis, minta kontrak providernya sebelum mengerjakan adapter.
+1. **Lengkapi uji negatif di HP.** Kirim kode dari nomor lain, kode salah, dan kode setelah 5 menit; catat balasan WA untuk masing-masing. Kirim ulang kode yang sama dan pastikan waktu bayar tidak bertambah.
+2. **Uji Tolak dan notifikasi.** Pada booking kedua, tekan Saya sudah bayar lalu Tolak dengan alasan. Pastikan WA penolakan diterima dan slot kembali kosong. Catat juga WA ACC yang diterima.
+3. **Uji kunci harian.** Dengan nomor yang sama, booking kedua di tanggal yang sama harus ditolak; tanggal lain harus bisa. Dari perangkat yang sama dengan nomor lain juga harus ditolak. Pada perangkat kedua, jam yang terisi harus tampil Booked tanpa identitas pemesan.
+4. **Konfirmasi data riil dengan Bos.** Tarif per unit, jam operasional, QRIS final, dan teks `PAYMENT_INSTRUCTIONS` jika dipakai. Pertahankan `BOOKING_DEMO=0`. `npm run cf -- secret list` menampilkan secret yang terpasang.
+5. **Catat hasil aktual.** Perbarui bagian ini dengan tanggal dan langkah yang terbukti. Jika Bos memilih pembayaran otomatis, minta kontrak providernya sebelum mengerjakan adapter. Ruang lingkup produk ada di [PRD](PRD.md).
 
 ## Aturan yang perlu dijaga
 
@@ -39,8 +44,8 @@ Gunakan bahasa Indonesia, sapa pemilik proyek dengan “Bos”, dan gunakan nama
 | `public/` | Halaman pelanggan dan admin, JavaScript, CSS, font, dan gambar yang diterbitkan. |
 | `db/schema.ts`, `drizzle/` | Skema dan riwayat migrasi untuk SQLite serta D1. |
 | `wrangler.jsonc` | Worker sela-main-staging, binding DB untuk sela-main-staging-db dan ASSETS untuk public/. |
-| `tests/booking.test.mjs` | Pengujian API termasuk benturan slot, verifikasi, kedaluwarsa, dan blok mingguan. |
+| `tests/booking.test.mjs` | Pengujian API termasuk benturan slot, verifikasi, kedaluwarsa, blok mingguan, QRIS, ACC/Tolak, balasan WA, dan kunci harian. |
 
 Gunakan Node.js 22.13 atau lebih baru. `npm run demo` menjalankan simulasi di port 4173 dengan database demo sendiri. Kunci admin demo tampil di terminal jika ADMIN_KEY belum diisi. `npm start` menjalankan mode lokal riil menggunakan konfigurasi dari .env. `npm test` menjalankan pengujian API.
 
-Untuk perubahan staging, `npm run cf -- deploy --dry-run` memeriksa paket Worker. `npm run deploy:staging` menerbitkan Worker kemudian menerapkan migrasi D1 remote. Staging saat ini memakai Worker dan database yang sudah tercantum di wrangler.jsonc. Petunjuk operasional serta kontrak pembayaran lengkap ada di [README proyek](README.md).
+Untuk perubahan staging, `npm run cf -- deploy --dry-run` memeriksa paket Worker. `npm run deploy:staging` menerbitkan Worker kemudian menerapkan migrasi D1 remote. Staging saat ini memakai Worker dan database yang sudah tercantum di wrangler.jsonc. Petunjuk operasional serta kontrak pembayaran lengkap ada di [README proyek](README.md). Kebutuhan produk ada di [PRD.md](PRD.md).

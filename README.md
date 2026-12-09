@@ -41,9 +41,9 @@ Waktu habis melepaskan slot. Untuk pembayaran yang baru diketahui setelah batas 
 
 ## API untuk klien lain
 
-- GET /api/catalog memberikan kategori, unit, tarif, interval dan jam buka.
+- GET /api/catalog memberikan kategori, unit, tarif, interval, jam buka, serta `today` dan `lastDay` (rentang tanggal yang bisa dipesan).
 - GET /api/schedule?court=voli-1&day=YYYY-MM-DD memberikan rentang yang terisi beserta status tanpa identitas pemesan.
-- POST /api/bookings menerima court, day, start, end, name, phone. Waktu berupa menit sejak tengah malam WIB. Respons 201 memuat token akses privat. Respons 409 berarti interval berbenturan.
+- POST /api/bookings menerima court, day, start, end, name, phone. Waktu berupa menit sejak tengah malam WIB. Respons 201 memuat token akses privat. Opsional `device` (ID perangkat dari respons sebelumnya). Respons 409 berarti interval berbenturan atau nomor/perangkat sudah punya booking aktif di tanggal itu.
 - GET /api/booking memakai Authorization Bearer dengan token privat pemesan untuk membaca status terbaru.
 
 ## Verifikasi dan build
