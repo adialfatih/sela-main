@@ -40,3 +40,14 @@ textarea { width:100%; min-width:0; border:1px solid #bbc5d0; border-radius:7px;
 .danger { color:#8e271c; border-color:#f0c4b8 }
 .qrisAdmin { margin:0; padding:18px; max-width:340px; background:#fff; border:1px solid var(--line); border-radius:12px }
 .qrisAdmin img { display:block; width:100%; height:auto; border-radius:6px }.qrisAdmin figcaption { margin-top:10px; font-size:.9rem; color:var(--muted) }
+.rateSim { margin:-4px 0 14px }
+.rateGrid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px }
+.rateGrid div { padding:9px 10px; border:1px solid var(--line); border-radius:8px; background:#f6f8fb }
+.rateGrid small { display:block; font-size:.8rem; color:var(--muted) }
+.rateGrid b { font-size:1rem; font-variant-numeric:tabular-nums }
+.rateGrid .uneven { border-color:#e0a400; background:#fff7dc }
+.rateOk,.rateWarn { margin:8px 0 0; font-size:.88rem; line-height:1.45 }
+.rateOk { color:#28451b }.rateWarn { color:#6b4b00 }
+.rateFix { font-weight:750; text-decoration:underline; padding:0 }
+@media(max-width:660px) { .rateGrid { gap:6px }.rateGrid div { padding:8px }.rateGrid b { font-size:.92rem } }
+@media(max-width:660px) { .records .record-main { flex-basis:100% }.records .pill { margin-right:auto } }

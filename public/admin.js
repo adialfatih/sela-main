@@ -1,4 +1,4 @@
-import { api, clock, dateLabel, esc, money, opt, today } from './common.js?v=20261209.5';
+import { api, clock, dateLabel, esc, money, opt, today } from './common.js?v=20261209.7';
 
 const $ = id => document.getElementById(id);
 const days = ['Minggu','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'];
@@ -45,7 +45,8 @@ function render() {
     rows=data.courts.map(c=>{
       const category=sport(c.sport);
       return record('<b>'+esc(c.name)+'</b><small>'+esc(category.name)+' · '+money(c.rate)+' per jam</small>',
-        'court',c.id,'Edit','<span class="pill'+(c.active?'':' off')+'">'+(c.active?'Aktif':'Nonaktif')+'</span>',
+        'court',c.id,'Edit','<span class="pill'+(c.active?'':' off')+'">'+(c.active?'Aktif':'Nonaktif')+'</span>'+
+        '<button class="light" data-action="rate" data-id="'+esc(c.id)+'">Ubah tarif</button>',
         '<img src="/katalog/'+esc(category.image)+'" alt="">');
     });
     empty='Belum ada unit lapangan.';
@@ -122,14 +123,70 @@ function courtForm(court) {
     '<label>Nama unit<input name="name" minlength="2" maxlength="60" required value="'+esc(court?.name)+'" placeholder="Contoh: Voli-3"></label>'+
     '<div class="pair"><label>Olahraga<select name="sport">'+data.sports.map(s=>opt(s.id,s.name)).join('')+'</select></label>'+
     '<label>Status<select name="active">'+opt('1','Aktif')+opt('0','Nonaktif')+'</select></label></div>'+
-    '<label>Tarif per jam (Rp)<input name="rate" type="number" min="1000" max="10000000" step="2" required value="'+esc(court?.rate)+'"></label>'+
+    rateField(court?.rate)+
     '<p class="hint">Unit nonaktif ditutup untuk booking baru. Booking yang sudah masuk tetap berlaku.</p>',
     'Simpan lapangan', fields=>call(court?'courts/update':'courts',{
       ...(court&&{id:court.id}),name:fields.get('name'),sport:fields.get('sport'),
-      active:fields.get('active')==='1',rate:Number(fields.get('rate')),
+      active:fields.get('active')==='1',rate:readRate(fields),
     }),'Lapangan tersimpan.');
+  wireRate();
   form.elements.sport.value=court?.sport || data.sports[0].id;
   form.elements.active.value=String(court?.active ?? 1);
+}
+// Tarif diketik sebagai teks dengan pemisah ribuan. Harga booking = tarif × durasi / 60 menit,
+// jadi tarif kelipatan Rp2.000 membuat setiap durasi 30 menit bulat ribuan dan kode unik utuh di 3 digit terakhir.
+const rateDurations=[[30,'30 menit'],[60,'1 jam'],[90,'1 jam 30 menit']];
+const digits=value=>String(value??'').replace(/\D/g,'').replace(/^0+(?=\d)/,'');
+const grouped=value=>{const d=digits(value);return d?Number(d).toLocaleString('id-ID'):''};
+function rateField(rate) {
+  return '<label>Tarif per jam (Rp)<input name="rate" type="text" inputmode="numeric" autocomplete="off" maxlength="10" required placeholder="Contoh: 120.000" value="'+esc(grouped(rate))+'"></label>'+
+    '<div class="rateSim" id="rateSim" aria-live="polite"></div>';
+}
+function readRate(fields) {
+  const rate=Number(digits(fields.get('rate')));
+  if(rate<1000||rate>10000000)throw new Error('Tarif per jam antara Rp1.000 dan Rp10.000.000.');
+  if(rate%2)throw new Error('Tarif per jam harus kelipatan Rp2 agar tarif 30 menit tidak berkoma.');
+  return rate;
+}
+function wireRate() {
+  const input=form.elements.rate,sim=$('rateSim');
+  const update=()=>{
+    const rate=Number(digits(input.value));
+    if(!rate){sim.innerHTML='<p class="hint">Simulasi tarif tampil setelah tarif diisi.</p>';return}
+    const cells=rateDurations.map(([m,label])=>{
+      const price=rate*m/60,even=price%1000===0;
+      return '<div'+(even?'':' class="uneven"')+'><small>'+label+'</small><b>'+(Number.isInteger(price)?money(price):'Rp'+price.toLocaleString('id-ID'))+'</b></div>';
+    }).join('');
+    let note;
+    if(rate%2000===0)note='<p class="rateOk">Semua durasi bulat ribuan. Kode unik tampil utuh di 3 digit terakhir.</p>';
+    else{
+      const low=Math.floor(rate/2000)*2000,high=low+2000;
+      note='<p class="rateWarn">Ada durasi dengan pecahan ratusan, jadi 3 digit terakhir nominal bayar tidak murni kode unik. Gunakan kelipatan Rp2.000: '+
+        [low,high].filter(v=>v>=1000&&v<=10000000).map(v=>'<button type="button" class="rateFix" data-rate="'+v+'">'+money(v)+'</button>').join(' atau ')+'</p>';
+    }
+    sim.innerHTML='<div class="rateGrid">'+cells+'</div>'+note;
+  };
+  input.oninput=()=>{
+    const before=digits(input.value.slice(0,input.selectionStart)).length;
+    input.value=grouped(input.value);
+    let pos=0,seen=0;
+    while(pos<input.value.length&&seen<before){if(/\d/.test(input.value[pos]))seen++;pos++}
+    input.setSelectionRange(pos,pos);update();
+  };
+  sim.onclick=event=>{
+    const fix=event.target.closest('.rateFix');
+    if(fix){input.value=grouped(fix.dataset.rate);update();input.focus()}
+  };
+  update();
+}
+function rateForm(court) {
+  edit('Ubah tarif · '+court.name,
+    '<p class="hint">Tarif sekarang '+money(court.rate)+' per jam.</p>'+rateField(court.rate)+
+    '<p class="hint">Tarif baru berlaku untuk booking berikutnya. Booking yang sudah masuk tetap memakai tarif lama.</p>',
+    'Simpan tarif',fields=>call('courts/update',{id:court.id,name:court.name,sport:court.sport,active:Boolean(court.active),rate:readRate(fields)}),
+    'Tarif '+court.name+' diperbarui.');
+  wireRate();
+  form.elements.rate.select();
 }
 function minutes(hhmm) {const [hour,minute]=hhmm.split(':').map(Number);return hour*60+minute}
 function blockForm() {
@@ -206,6 +263,7 @@ $('entries').onclick=event=>{
   if(!button)return;
   const {action,id}=button.dataset;
   if(action==='court')courtForm(unit(id));
+  if(action==='rate')rateForm(unit(id));
   if(action==='remove')removeBlock(data.blocks.find(b=>b.id===id));
   if(action==='pay')confirmPayment(payments.find(b=>b.id===id));
 };
