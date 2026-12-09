@@ -383,3 +383,46 @@ test('Superadmin mengelola admin; admin login lewat WhatsApp dan tidak bisa memb
   assert.equal((await call('admin/manage',undefined,login.token)).status,403);
   assert.equal((await call('admin/admins',undefined,'admin-key')).data.length,0);
 });
+
+test('Jadwal per lapangan untuk semua admin, data pelanggan hanya superadmin',async t=>{
+  const {DB,call,form,env,who}=await fixture();t.after(()=>DB.close());
+  const shift=(d,n)=>new Date(Date.parse(d)+n*86400000).toISOString().slice(0,10);
+  await call('admin/admins',{name:'Budi',phone:'081377770001'},'admin-key');
+  const login=(await call('admin-login',{phone:'081377770001'})).data;
+  await call('webhooks/whatsapp',{from:'081377770001',text:login.otp},'wa-key');
+
+  // Booked (paid), waiting for WhatsApp, never verified (expired), and an admin block on the same date.
+  const paid=(await call('bookings',form)).data;
+  await call('webhooks/whatsapp',{from:form.phone,text:paid.otp},'wa-key');
+  const due=(await call('booking',undefined,paid.token)).data;
+  assert.equal((await call('admin/confirm',{id:paid.id,status:'paid',amount:due.amount},'admin-key')).status,200);
+  const waiting={...form,court:'voli-2',...who()};
+  await call('bookings',waiting);
+  const lapsed={...form,court:'padel-1',...who()},gone=(await call('bookings',lapsed)).data;
+  DB.prepare('UPDATE bookings SET expires=1 WHERE id=?').bind(gone.id).run();
+  await call('bookings',{...form,court:'padel-1',...who()}).then(r=>DB.prepare('UPDATE bookings SET expires=1 WHERE id=?').bind(r.data.id).run());
+  assert.equal((await call('admin/blocks',{court:'badminton-1',start:600,end:660,firstDay:form.day,weekly:false},'admin-key')).status,201);
+
+  const day=(await call('admin/schedule?day='+form.day,undefined,login.token)).data;
+  assert.deepEqual(day.bookings.map(b=>[b.court,b.state,b.name]).sort(),[['voli-1','booked','Contoh'],['voli-2','wa','Contoh']]);
+  assert.equal(day.bookings.find(b=>b.court==='voli-1').phone,'6281234567890');
+  assert.deepEqual(day.blocks.map(b=>[b.court,b.start,b.end]),[['badminton-1',600,660]]);
+  assert.equal(day.courts.length,4);
+  assert.equal((await call('admin/schedule?day='+shift(day.today,-30),undefined,login.token)).status,200);
+  assert.equal((await call('admin/schedule?day='+shift(day.today,-31),undefined,login.token)).status,400);
+  assert.equal((await call('admin/schedule?day='+shift(day.lastDay,1),undefined,'admin-key')).status,400);
+  assert.equal((await call('admin/schedule?day='+form.day)).status,403);
+
+  // Customers: only the superadmin; status from the booking history of each number.
+  assert.equal((await call('admin/customers',undefined,login.token)).status,403);
+  assert.equal((await call('admin/customers/history?phone='+form.phone,undefined,login.token)).status,403);
+  const customers=(await call('admin/customers',undefined,'admin-key')).data;
+  const byPhone=Object.fromEntries(customers.map(c=>[c.phone,c]));
+  const first=byPhone['6281234567890'];
+  assert.equal(first.booked,1);assert.equal(first.verified,1);assert.equal(first.paid,due.amount);assert.equal(first.name,'Contoh');
+  assert.equal(byPhone[waiting.phone.replace(/^0/,'62')].verified,0);
+  assert.equal(byPhone[lapsed.phone.replace(/^0/,'62')].attempts,1);
+  assert.equal(customers.length,4);
+  const history=(await call('admin/customers/history?phone='+form.phone,undefined,'admin-key')).data;
+  assert.deepEqual(history.map(h=>[h.court,h.state]),[['Voli-1','booked']]);
+});

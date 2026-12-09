@@ -146,6 +146,7 @@ export async function api(request, env, catalog, ctx) {
       }
       requireValue(role,403,"Kunci admin tidak sesuai, sesi login sudah berakhir, atau belum dikonfigurasi.");
       if (path.startsWith("/api/admin/admins")) requireValue(role==="super",403,"Menu admin hanya untuk superadmin.");
+      if (path.startsWith("/api/admin/customers")) requireValue(role==="super",403,"Data pelanggan hanya untuk superadmin.");
     }
     const waHook=path==="/api/webhooks/whatsapp";
     if (path==="/api/webhooks/payment") requireValue(await authorized(request,env.PAYMENT_WEBHOOK_KEY),403,"Kredensial webhook tidak sesuai.");
@@ -377,6 +378,31 @@ export async function api(request, env, catalog, ctx) {
       const value={enabled,from,to,courts:courts && [...new Set(courts)]};
       await run("INSERT INTO settings(key,value,updated) VALUES('promo',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated=excluded.updated",JSON.stringify(value),now);
       return json({promo:value});
+    }
+    if (!post && path==="/api/admin/schedule") {
+      // Every unit's day for the console: live and confirmed bookings (with customer) plus admin blocks; 30 days back to the last bookable date.
+      const day=url.searchParams.get("day"), firstDay=new Date(now+7*3600000-30*86400000).toISOString().slice(0,10);
+      requireValue(typeof day==="string" && /^\d{4}-\d{2}-\d{2}$/.test(day) && new Date(day).toISOString().startsWith(day),400,"Pilih tanggal.");
+      requireValue(day>=firstDay && day<=lastDay,400,"Jadwal bisa dilihat dari "+dayText(firstDay)+" sampai "+dayText(lastDay)+".");
+      const bookings=(await all(`SELECT id,court,start,end,state,expires,name,phone,amount,code FROM bookings
+        WHERE day=? AND demo=? AND ${alive} ORDER BY start`,day,Number(demo),now)).map(b=>({...b,state:visible(b)}));
+      const blocks=await all(`SELECT id,court,start,end,weekly FROM court_blocks, (SELECT ? AS requested_day) WHERE demo=? AND ${appliesOn("requested_day")} ORDER BY start`,day,Number(demo));
+      return json({day,firstDay,lastDay,today,courts:await all("SELECT id,sport,name,active FROM courts ORDER BY rowid"),bookings,blocks});
+    }
+    if (!post && path==="/api/admin/customers") {
+      // A customer is a WhatsApp number. Verified = sent the code at least once (a booking left 'wa'); booked = at least one confirmed booking.
+      return json(await all(`SELECT phone,
+          (SELECT name FROM bookings n WHERE n.phone=b.phone AND n.demo=b.demo ORDER BY n.rowid DESC LIMIT 1) AS name,
+          COUNT(*) AS attempts, SUM(state!='wa') AS verified, SUM(state='booked') AS booked,
+          SUM(state='booked' AND amount=0) AS free, COALESCE(SUM(CASE WHEN state='booked' THEN amount END),0) AS paid,
+          MAX(day) AS lastDay, MAX(rowid) AS seq
+        FROM bookings b WHERE demo=? GROUP BY phone ORDER BY seq DESC LIMIT 2000`,Number(demo)));
+    }
+    if (!post && path==="/api/admin/customers/history") {
+      const phone=phoneNumber(url.searchParams.get("phone"));
+      requireValue(/^62[1-9]\d{7,12}$/.test(phone),400,"Nomor WhatsApp tidak valid.");
+      return json((await all(orderSelect+" WHERE b.phone=? AND b.demo=? ORDER BY b.rowid DESC LIMIT 200",phone,Number(demo)))
+        .map(b=>({id:b.id,court:b.courtName,day:b.day,start:b.start,end:b.end,name:b.name,amount:b.amount,code:b.code,state:visible(b),verified:b.state!=="wa",note:b.note||""})));
     }
     if (!post && path==="/api/admin/admins") return json(await all("SELECT id,name,phone,created FROM admins ORDER BY created"));
     if (post && path==="/api/admin/admins") {

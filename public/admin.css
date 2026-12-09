@@ -63,3 +63,34 @@ textarea { width:100%; min-width:0; border:1px solid #bbc5d0; border-radius:7px;
 .waStep .otp { color:var(--ink); text-align:center; word-break:break-all }
 .waStep .action { display:block; text-align:center }
 .waStep label { color:white }.waStep form { margin:0 }
+/* Jadwal per lapangan */
+.schedDays { gap:6px; padding:10px 0 6px; margin-bottom:6px }
+.dayTile { display:grid; place-items:center; gap:1px; flex:0 0 52px; padding:7px 4px; background:#fff; border:1px solid var(--line); border-radius:8px; line-height:1.15 }
+.dayTile small { font-size:.7rem; font-weight:600; color:var(--muted) }.dayTile b { font-size:1.12rem; font-variant-numeric:tabular-nums }
+.dayTile.past { background:#eef1f5 }.dayTile[aria-pressed=true] { background:var(--lime); border-color:var(--ink); box-shadow:0 2px var(--ink) }
+.dayTile[aria-pressed=true] small { color:var(--ink) }
+.schedDate { margin:10px 0 8px; font-size:1.15rem }
+.schedStats { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:6px }
+.schedStats span { padding:6px 11px; border:1px solid var(--line); border-radius:8px; background:#fff; font-size:.88rem; color:var(--muted) }.schedStats b { color:var(--ink) }
+.schedLegend { flex-wrap:wrap; gap:8px 16px; margin:12px 0 8px }.schedLegend span { display:inline-flex; align-items:center; gap:6px }
+.schedLegend i { width:14px; height:14px; border-radius:4px; display:inline-block }
+.schedWrap { overflow-x:auto; border:1px solid var(--line); border-radius:12px; background:#fff; -webkit-overflow-scrolling:touch }
+.schedGrid { display:grid; min-width:max-content; position:relative }
+.schedHead { grid-row:1; position:sticky; top:0; z-index:3; padding:9px 8px; background:#fff; border-bottom:1px solid var(--line); line-height:1.2 }
+.schedHead small { display:block; font-size:.75rem; color:var(--muted) }
+.schedTime { grid-column:1; position:sticky; left:0; z-index:2; background:#fff; padding:0 8px; font-size:.75rem; font-weight:650; color:var(--muted); padding-top:3px; border-right:1px solid var(--line); border-top:1px solid #e3e8ee }
+.schedHead.schedTime { z-index:4; border-top:0 }
+.schedCell { border-top:1px solid #e3e8ee; border-left:1px solid #eef1f5 }.schedCell.half { border-top-style:dashed; border-top-color:#eef1f5 }
+.slotItem { z-index:1; margin:2px 3px; padding:4px 8px; border-radius:7px; text-align:left; overflow:hidden; display:flex; flex-direction:column; justify-content:flex-start; line-height:1.2; border:1px solid transparent; font-size:.82rem }
+.slotItem b { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }.slotItem small { font-size:.74rem; opacity:.85; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.slotItem.booked,.schedLegend .booked { background:var(--ink); color:#fff }
+.slotItem.payment,.slotItem.review,.schedLegend .payment { background:#fff1c9; border-color:#e0a400; color:#5c4000 }
+.slotItem.wa,.schedLegend .wa { background:#e6efff; border-color:#7da0ec; color:#173db4 }
+.slotItem.block,.schedLegend .block { background:repeating-linear-gradient(135deg,#eef1f5 0 6px,#e1e6ec 6px 12px); border-color:#c7cfd9; color:#394656 }
+.slotItem:hover { filter:brightness(.97) }
+.waChat { display:block; text-align:center; margin-top:12px }
+/* Pelanggan */
+.custTools { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:4px }
+.custTools .filters { margin:0 }.custTools input { width:min(300px,100%); padding:9px 12px; border:1px solid var(--line); border-radius:8px; background:#fff }
+.chip small { font-weight:700; opacity:.7 }
+.historyList { margin:8px 0 0; max-height:50vh; overflow:auto }.historyList li { padding:10px 12px }
