@@ -87,6 +87,10 @@ export async function api(request, env, catalog, ctx) {
     const row = await one("SELECT updated, json_extract(value,'$.type') AS type FROM settings WHERE key='qris'");
     return row ? "/api/qris/"+row.updated+"."+({"image/jpeg":"jpg","image/webp":"webp"}[row.type] || "png") : null;
   };
+  // Free launch period, set from admin: bookings whose play date (WIB) falls in [from, to] for the chosen units cost Rp0
+  // and skip payment after WhatsApp verification. Decided once when a booking is made; later changes never touch it.
+  const promoSetting = async () => { const row = await one("SELECT value FROM settings WHERE key='promo'"); return row ? JSON.parse(row.value) : null; };
+  const promoFree = (promo, court, day) => !!promo?.enabled && day >= promo.from && day <= promo.to && (!promo.courts || promo.courts.includes(court));
   async function view(b) {
     const state = visible(b);
     return { id:b.id, court:b.court, courtName:b.courtName, day:b.day, start:b.start, end:b.end, amount:b.amount, expires:b.expires, state,
@@ -104,6 +108,17 @@ export async function api(request, env, catalog, ctx) {
   async function startPayment(b) {
     const code = await uniqueCode(b);
     return (await run("UPDATE bookings SET state='payment',expires=?,code=?,amount=amount+? WHERE id=? AND state='wa' AND expires>?",now+PAY_MS,code,code,b.id,now)).meta.changes;
+  }
+  // Verified WhatsApp: free bookings are confirmed straight away, others move on to payment.
+  async function verify(b) {
+    if (b.amount !== 0) return startPayment(b);
+    return (await run("UPDATE bookings SET state='booked',reference=? WHERE id=? AND state='wa' AND expires>?","gratis:"+b.id,b.id,now)).meta.changes;
+  }
+  async function notifyVerified(id, origin) {
+    const b = await one(orderSelect+" WHERE b.id=?",id);
+    if (b.amount !== 0) return notifyPayment(id, origin);
+    return sendWhatsApp(env, b.phone, "✅ Verifikasi berhasil! Booking *"+b.id+"* sudah terkonfirmasi.\n\nHalo "+b.name+", jadwal bermainmu:\n"+slotText(b)+
+      "\n\nBooking ini *GRATIS* selama promo Cendana Sports Center, jadi tidak perlu melakukan pembayaran. Sampai jumpa di lapangan!");
   }
   async function notifyPayment(id, origin) {
     const b = await one(orderSelect+" WHERE b.id=?",id), qris = await qrisFile();
@@ -139,10 +154,12 @@ export async function api(request, env, catalog, ctx) {
         await db.batch(catalog.courts.map(c => stmt("INSERT OR IGNORE INTO courts(id,sport,name,rate) VALUES(?,?,?,?)", c.id,c.sportId,c.name,rupiahRates[c.sportId])));
       }
       if (path === "/api/admin/manage") return json({
-        sports: catalog.sports, courts: await all("SELECT * FROM courts ORDER BY rowid"), qris: await qrisPath(),
+        sports: catalog.sports, courts: await all("SELECT * FROM courts ORDER BY rowid"), qris: await qrisPath(), promo: await promoSetting(), today,
         blocks: await all("SELECT * FROM court_blocks WHERE demo=? AND (last_day IS NULL OR last_day>=?) ORDER BY first_day,start",Number(demo),today),
       });
-      return json({sports:catalog.sports,courts:await all("SELECT * FROM courts WHERE active=1 ORDER BY rowid"),today,lastDay,demo,opening:7*60,closing:22*60,interval:30});
+      const promo=await promoSetting();
+      return json({sports:catalog.sports,courts:await all("SELECT * FROM courts WHERE active=1 ORDER BY rowid"),today,lastDay,demo,opening:7*60,closing:22*60,interval:30,
+        promo:promo?.enabled && promo.to>=today && promo.from<=lastDay ? {from:promo.from,to:promo.to,courts:promo.courts} : null});
     }
     if (!post && path === "/api/schedule") {
       const court=url.searchParams.get("court"), day=url.searchParams.get("day");
@@ -174,12 +191,13 @@ export async function api(request, env, catalog, ctx) {
       const limitMessage="Nomor WhatsApp atau perangkat ini sudah punya booking untuk "+dayText(day)+". Satu booking per hari; buka Booking saya untuk melihatnya.";
       requireValue(!await one("SELECT 1 FROM bookings WHERE "+sameCustomer,...customer),409,limitMessage);
       const id="SM-"+uid().slice(0,12).toUpperCase(), token=uid(), otp="SMV-"+uid().slice(0,12).toUpperCase();
+      const charge=promoFree(await promoSetting(),court,day) ? 0 : 1;
       const result=await run(`INSERT INTO bookings(id,token,court,day,start,end,name,phone,otp,state,expires,amount,demo,device)
-        SELECT ?,?,id,?,?,?,?,?,?,'wa',?,rate * ? / 60,?,? FROM courts WHERE id=? AND active=1 AND rate=?
+        SELECT ?,?,id,?,?,?,?,?,?,'wa',?,rate * ? / 60 * ?,?,? FROM courts WHERE id=? AND active=1 AND rate=?
         AND NOT EXISTS (SELECT 1 FROM bookings WHERE court=? AND day=? AND demo=? AND start<? AND end>? AND ${alive})
         AND NOT EXISTS (${findBlock} AND start<? AND end>?)
         AND NOT EXISTS (SELECT 1 FROM bookings WHERE ${sameCustomer})`,
-        id,token,day,start,end,name,phone,otp,now+300000,end-start,Number(demo),device,court,unit.rate,
+        id,token,day,start,end,name,phone,otp,now+300000,end-start,charge,Number(demo),device,court,unit.rate,
         court,day,Number(demo),end,start,now,day,court,Number(demo),end,start,...customer);
       if (result.meta.changes!==1) requireValue(!await one("SELECT 1 FROM bookings WHERE "+sameCustomer,...customer),409,limitMessage);
       requireValue(result.meta.changes===1,409,"Unit atau jam ini sudah tidak tersedia. Pilih jadwal lain.");
@@ -203,7 +221,7 @@ export async function api(request, env, catalog, ctx) {
       requireValue(post && demo && b.demo,403,"Simulasi tidak tersedia.");
       const wa=path==="/api/demo/whatsapp";
       requireValue(wa || path==="/api/demo/payment",404,"Halaman tidak ditemukan.");
-      if (wa) await startPayment(b);
+      if (wa) await verify(b);
       else await run("UPDATE bookings SET state='booked' WHERE id=? AND state IN ('payment','review') AND expires>?",b.id,now);
       return json(await view(await one(orderSelect+" WHERE b.id=?",b.id)));
     }
@@ -225,7 +243,7 @@ export async function api(request, env, catalog, ctx) {
       if (b.phone!==from) await reply(404,"Nomor pengirim tidak cocok dengan nomor booking.",
         "❌ Verifikasi gagal: nomor WhatsApp ini berbeda dengan nomor yang diisi saat booking. Kirim kode dari nomor yang kamu daftarkan, atau buat booking baru dengan nomor ini.");
       if (b.state==="wa") {
-        if (await startPayment(b)) { await background(notifyPayment(b.id,url.origin)); return json({accepted:true}); }
+        if (await verify(b)) { await background(notifyVerified(b.id,url.origin)); return json({accepted:true}); }
         Object.assign(b,await one("SELECT state,expires FROM bookings WHERE id=?",b.id));
       }
       if (b.state==="booked" || (["payment","review"].includes(b.state) && b.expires>now)) {
@@ -296,6 +314,19 @@ export async function api(request, env, catalog, ctx) {
       const result=await run("INSERT OR IGNORE INTO courts(id,sport,name,rate,active) VALUES(?,?,?,?,?)",uid(),sport,name,rate,Number(active));
       requireValue(result.meta.changes===1,409,"Nama unit ini sudah digunakan.");
       return json({created:true},201);
+    }
+    if (post && path==="/api/admin/promo") {
+      const {enabled,from,to}=body, courts=body.courts ?? null;
+      const isDay=d=>typeof d==="string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && Number.isFinite(Date.parse(d)) && new Date(d).toISOString().startsWith(d);
+      requireValue(typeof enabled==="boolean" && isDay(from) && isDay(to) && from<=to,400,"Isi tanggal mulai dan tanggal akhir gratis (tanggal akhir tidak boleh sebelum tanggal mulai).");
+      requireValue(courts===null || (Array.isArray(courts) && courts.length>0 && courts.length<=200 && courts.every(c=>typeof c==="string")),400,"Pilih minimal satu unit lapangan, atau pilih semua lapangan.");
+      if (courts) {
+        const known=new Set((await all("SELECT id FROM courts")).map(c=>c.id));
+        requireValue(courts.every(c=>known.has(c)),404,"Unit lapangan tidak ditemukan.");
+      }
+      const value={enabled,from,to,courts:courts && [...new Set(courts)]};
+      await run("INSERT INTO settings(key,value,updated) VALUES('promo',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated=excluded.updated",JSON.stringify(value),now);
+      return json({promo:value});
     }
     if (post && path==="/api/admin/blocks") {
       const {court,start,end,firstDay,weekly}=body;

@@ -1,4 +1,4 @@
-import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261209.7';
+import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261209.8';
 const $ = id => document.getElementById(id);
 const paths = {
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
@@ -32,6 +32,14 @@ function bindForm(id,handler){
  try{await handler(Object.fromEntries(new FormData(form)),form)}catch(error){if(form.isConnected)warn(error.message)}finally{btn.disabled=false}};
 }
 function bindActions(id,fn){$(id).onclick=async e=>{const btn=e.currentTarget;btn.disabled=true;try{await fn()}catch(error){if(btn.isConnected)warn(error.message)}finally{btn.disabled=false}}}
+// Free launch period (by play date) from the catalog; the server decides the final price when the booking is made.
+const freeOn=(court,day)=>{const p=data?.promo;return !!p&&day>=p.from&&day<=p.to&&(!p.courts||p.courts.includes(court))};
+const shortDate=d=>new Date(d+'T12:00:00+07:00').toLocaleDateString('id-ID',{day:'numeric',month:'short',timeZone:'Asia/Jakarta'});
+function freeUntil(courts){
+ const p=data?.promo;if(!p)return null;
+ const first=p.from>data.today?p.from:data.today,last=p.to<data.lastDay?p.to:data.lastDay;
+ return first<=last&&courts.some(c=>!p.courts||p.courts.includes(c.id))?p.to:null;
+}
 function saved(){try{return JSON.parse(localStorage.getItem('sela-bookings')||'[]')}catch{return []}}
 function keep(token){const list=[token,...saved().filter(t=>t!==token)];localStorage.setItem('sela-bookings',JSON.stringify(list))}
 // Backup for the server's device cookie: one active booking per play date per device.
@@ -46,7 +54,7 @@ function cards(updateFilters=true){
  const matched=active.filter(s=>(filter==='all'||s.id===filter)&&(s.name.toLowerCase().includes(query)||data.courts.some(c=>c.sport===s.id&&c.name.toLowerCase().includes(query))));
  $('cards').innerHTML=matched.map(s=>{
  const courts=data.courts.filter(c=>c.sport===s.id),rate=Math.min(...courts.map(c=>c.rate));
- return '<article class="card" data-sport="'+esc(s.id)+'"><div class="cardPic"><img src="/katalog/'+esc(s.image)+'" alt="'+esc(s.alt)+'"><span class="unitTag">'+icon('court')+courts.length+' unit</span></div><div class="cardBody"><div class="cardTitle"><h3>'+esc(s.name)+'</h3><span>'+icon(s.id)+'</span></div><div class="price">Mulai <strong>'+money(rate)+'</strong> / jam</div><div class="cardActions"><button class="cardBtn" data-view="'+esc(s.id)+'" aria-label="Lihat jadwal '+esc(s.name)+'">'+icon('calendar')+' Lihat jadwal</button><button class="cardBtn book" data-open="'+esc(s.id)+'" aria-label="Booking '+esc(s.name)+'">'+icon('ticket')+' Booking</button></div></div></article>'}).join('')||'<p class="empty">Lapangan tidak ditemukan.</p>';
+ return '<article class="card" data-sport="'+esc(s.id)+'"><div class="cardPic"><img src="/katalog/'+esc(s.image)+'" alt="'+esc(s.alt)+'"><span class="unitTag">'+icon('court')+courts.length+' unit</span></div><div class="cardBody"><div class="cardTitle"><h3>'+esc(s.name)+'</h3><span>'+icon(s.id)+'</span></div><div class="price">Mulai <strong>'+money(rate)+'</strong> / jam'+(freeUntil(courts)?'<span class="freeTag">Gratis s.d. '+esc(shortDate(freeUntil(courts)))+'</span>':'')+'</div><div class="cardActions"><button class="cardBtn" data-view="'+esc(s.id)+'" aria-label="Lihat jadwal '+esc(s.name)+'">'+icon('calendar')+' Lihat jadwal</button><button class="cardBtn book" data-open="'+esc(s.id)+'" aria-label="Booking '+esc(s.name)+'">'+icon('ticket')+' Booking</button></div></div></article>'}).join('')||'<p class="empty">Lapangan tidak ditemukan.</p>';
 }
 async function load(){
  data=await api('catalog');
@@ -118,7 +126,7 @@ arena.addEventListener('pointerleave',()=>{arena.style.removeProperty('--px');ar
 $('close').onclick=()=>dialog.close();
 dialog.onclose=()=>{clearInterval(poll);revision++};
 dialog.onclick=e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()}};
-$('guide').onclick=()=>show('Panduan','<h2>Cara booking</h2><ol><li><p>Pilih unit, tanggal (hari ini sampai 6 hari ke depan), dan jam bermain hingga 4 jam. Satu nomor dan satu perangkat hanya bisa booking sekali per tanggal.</p></li><li><p>Isi nama dan nomor WhatsApp, lalu kirim kode dari nomor tersebut dalam 5 menit.</p></li><li><p>Scan QRIS dan bayar tepat sesuai nominal (termasuk kode unik) dalam 15 menit, lalu tekan Saya sudah bayar.</p></li><li><p>Admin mencocokkan pembayaran dan mengirim konfirmasi ke WhatsApp. Booking tersimpan di Booking saya.</p></li></ol>');
+$('guide').onclick=()=>show('Panduan','<h2>Cara booking</h2><ol><li><p>Pilih unit, tanggal (hari ini sampai 6 hari ke depan), dan jam bermain hingga 4 jam. Satu nomor dan satu perangkat hanya bisa booking sekali per tanggal.</p></li><li><p>Isi nama dan nomor WhatsApp, lalu kirim kode dari nomor tersebut dalam 5 menit.</p></li><li><p>Scan QRIS dan bayar tepat sesuai nominal (termasuk kode unik) dalam 15 menit, lalu tekan Saya sudah bayar.'+(data?.promo?' Selama promo gratis ('+esc(shortDate(data.promo.from))+'–'+esc(shortDate(data.promo.to))+', dihitung dari tanggal main), langkah ini dilewati dan booking langsung terkonfirmasi setelah verifikasi WhatsApp.':'')+'</p></li><li><p>Admin mencocokkan pembayaran dan mengirim konfirmasi ke WhatsApp. Booking tersimpan di Booking saya.</p></li></ol>');
 $('footGuide').onclick=()=>$('guide').click();
 // Bookable dates only (today … lastDay), as tiles: native date pickers ignore max on some phones.
 function dayPicker(){
@@ -138,6 +146,7 @@ function schedule(sport,initialCourt,initialDay,mode='book'){
  let req=0;
  async function refresh(){
    const serial=++req,unit=$('unit').value,day=$('day').value,slot=$('slots');
+   $('dayPick').querySelectorAll('input[name=day]').forEach(r=>r.parentElement.classList.toggle('free',freeOn(unit,r.value)));
    if(slot.childElementCount){slot.classList.add('loading');slot.setAttribute('aria-busy','true')}else slot.textContent='Memuat jadwal…';
    try{
     const blocked=await api('schedule?court='+encodeURIComponent(unit)+'&day='+encodeURIComponent(day));
@@ -189,7 +198,7 @@ function schedule(sport,initialCourt,initialDay,mode='book'){
       $('startRead').textContent=clock(start);
       if(end.textContent!==text){end.textContent=text;end.classList.remove('bump');void end.offsetWidth;end.classList.add('bump')}
       $('durChip').textContent=short(duration);
-      $('estimate').textContent=money(rate*duration/60);
+      $('estimate').innerHTML=freeOn(unit,day)?'<s>'+esc(money(rate*duration/60))+'</s> Gratis':esc(money(rate*duration/60));
     }
     function ends(){
       const start=startTime();let max=0;
@@ -207,9 +216,9 @@ function schedule(sport,initialCourt,initialDay,mode='book'){
  }
  $('unit').onchange=refresh;$('dayPick').onchange=e=>{$('day').value=e.target.value;refresh()};refresh();
 }
-function summary(b){return '<div class="info ticketSummary"><strong>'+esc(b.courtName || unitName(b.court))+'</strong>'+esc(dateLabel(b.day))+' · '+clock(b.start)+'–'+clock(b.end)+' WIB<br>Total <b>'+money(b.amount)+'</b></div>'}
+function summary(b){return '<div class="info ticketSummary"><strong>'+esc(b.courtName || unitName(b.court))+'</strong>'+esc(dateLabel(b.day))+' · '+clock(b.start)+'–'+clock(b.end)+' WIB<br>Total <b>'+(b.amount===0?'Gratis':money(b.amount))+'</b></div>'}
 function details(b,sport,rate){
- show('Data pemesan','<h2>Siapa yang akan main?</h2>'+summary({...b,amount:rate*(b.end-b.start)/60})+'<form id="details"><label>Nama pemesan<input name="name" autocomplete="name" required minlength="2" maxlength="100"></label><label>Nomor WhatsApp<input name="phone" type="tel" autocomplete="tel" placeholder="08…" required></label><p class="hint">Slot akan ditahan 5 menit untuk verifikasi WhatsApp. Satu nomor dan satu perangkat hanya bisa booking sekali per tanggal main.</p><div class="stepNav"><button type="button" id="back" class="light iconBtn" aria-label="Ubah jadwal" title="Ubah jadwal">'+icon('left')+'</button><button type="submit" class="action">Lanjut verifikasi</button></div></form>',2);
+ show('Data pemesan','<h2>Siapa yang akan main?</h2>'+summary({...b,amount:freeOn(b.court,b.day)?0:rate*(b.end-b.start)/60})+'<form id="details"><label>Nama pemesan<input name="name" autocomplete="name" required minlength="2" maxlength="100"></label><label>Nomor WhatsApp<input name="phone" type="tel" autocomplete="tel" placeholder="08…" required></label><p class="hint">Slot akan ditahan 5 menit untuk verifikasi WhatsApp. Satu nomor dan satu perangkat hanya bisa booking sekali per tanggal main.</p><div class="stepNav"><button type="button" id="back" class="light iconBtn" aria-label="Ubah jadwal" title="Ubah jadwal">'+icon('left')+'</button><button type="submit" class="action">Lanjut verifikasi</button></div></form>',2);
  bindActions('back',async()=>{await load();const unit=data.courts.find(c=>c.id===b.court);if(unit)schedule(unit.sport,unit.id,b.day);else dialog.close()});
  bindForm('details',async fields=>{const order=await api('bookings',{body:{...b,...fields,expectedRate:rate,device:deviceId()}});keepDevice(order.device);try{keep(order.token)}catch{}receipt(order,order.token)});
 }
@@ -218,7 +227,7 @@ function amountMarkup(b){const text=money(b.amount);return b.code&&b.price%1000=
 function receipt(b,token){
  const version=show(b.demo?'Simulasi booking':'Booking saya','<h2>'+esc(states[b.state])+'</h2>'+summary(b)+'<p class="hint">Kode booking <b>'+esc(b.id)+'</b></p><div id="nextStep"></div>',b.state==='wa'?3:['payment','review'].includes(b.state)?4:undefined);
  const step=$('nextStep');
- if(b.state==='booked'){step.innerHTML='<p class="info finish">'+icon('check')+'Jadwal bermain sudah terkonfirmasi.</p>';return}
+ if(b.state==='booked'){step.innerHTML='<p class="info finish">'+icon('check')+(b.amount===0?'Jadwal bermain sudah terkonfirmasi. Booking ini gratis, tidak perlu membayar.':'Jadwal bermain sudah terkonfirmasi.')+'</p>';return}
  if(b.state==='expired'||b.state==='rejected'){
   step.innerHTML=(b.state==='rejected'?'<div class="info rejectNote"><strong>Alasan</strong>'+esc(b.note)+'</div><p>Slot sudah dilepas. Jika kamu sudah membayar, hubungi pengelola dengan menyebut kode booking.</p>':'<p>Waktu konfirmasi habis dan slot telah dilepas. Jika sudah transfer, hubungi pengelola dengan kode booking.</p>')+'<button id="again" class="action full">Pilih jadwal lagi</button>';
   const c=data.courts.find(c=>c.id===b.court);

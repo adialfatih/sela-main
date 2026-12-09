@@ -269,3 +269,59 @@ test('Satu booking per tanggal main untuk tiap nomor dan perangkat, tanggal maks
   DB.prepare("UPDATE bookings SET state='rejected' WHERE device=?").bind(device).run();
   assert.equal((await raw({...form,court:'badminton-1',...who()},{Cookie:cookie.split(';')[0]})).status,201);
 });
+
+test('Promo gratis per tanggal main: semua lapangan atau unit terpilih, verifikasi WA langsung booked',async t=>{
+  const {DB,call,form,env,who}=await fixture();
+  const sent=[],realFetch=globalThis.fetch;
+  globalThis.fetch=async(url,init)=>{sent.push(JSON.parse(init.body));return Response.json({success:true})};
+  t.after(()=>{globalThis.fetch=realFetch;DB.close()});
+  env.RJS_API_KEY='rjs-key';
+  const shift=(d,n)=>new Date(Date.parse(d)+n*86400000).toISOString().slice(0,10);
+  const promo=body=>call('admin/promo',body,'admin-key');
+  const to=form.day,after=shift(to,1),from=shift(to,-2);
+
+  assert.equal((await call('admin/promo',{enabled:true,from,to,courts:null})).status,403);
+  assert.equal((await promo({enabled:true,from:to,to:from,courts:null})).status,400);
+  assert.equal((await promo({enabled:true,from,to,courts:[]})).status,400);
+  assert.equal((await promo({enabled:true,from,to,courts:['tidak-ada']})).status,404);
+  assert.equal((await promo({enabled:true,from,to,courts:null})).status,200);
+  assert.deepEqual((await call('admin/manage',undefined,'admin-key')).data.promo,{enabled:true,from,to,courts:null});
+  assert.deepEqual((await call('catalog')).data.promo,{from,to,courts:null});
+
+  // Play date inside the period: Rp0, WhatsApp verification books it straight away without payment.
+  const free=(await call('bookings',form)).data;
+  assert.equal(free.amount,0);
+  assert.equal((await call('webhooks/whatsapp',{from:form.phone,text:free.otp},'wa-key')).status,200);
+  const done=(await call('booking',undefined,free.token)).data;
+  assert.equal(done.state,'booked');assert.equal(done.amount,0);assert.equal(done.code,undefined);
+  assert.match(sent.at(-1).teks,/sudah terkonfirmasi[\s\S]*GRATIS/);
+  assert.equal((await call('admin/payments',undefined,'admin-key')).data.length,0);
+  assert.equal((await call('schedule?court=voli-1&day='+to)).data[0].status,'booked');
+  assert.equal((await call('webhooks/whatsapp',{from:form.phone,text:free.otp},'wa-key')).status,200);
+  assert.match(sent.at(-1).teks,/sudah terverifikasi/);
+
+  // The day after the period is paid as usual; the daily limit still applies to free dates.
+  const paidForm={...form,day:after};
+  const paid=(await call('bookings',paidForm)).data;
+  assert.equal(paid.amount,75000);
+  await call('webhooks/whatsapp',{from:form.phone,text:paid.otp},'wa-key');
+  assert.equal((await call('booking',undefined,paid.token)).data.state,'payment');
+  assert.equal((await call('bookings',{...form,court:'voli-2',start:900,end:960})).status,409);
+
+  // Only chosen units; shortening or switching off the period leaves bookings already made unchanged.
+  assert.equal((await promo({enabled:true,from,to,courts:['padel-1']})).status,200);
+  assert.equal((await call('bookings',{...form,court:'voli-2',...who()})).data.amount,75000);
+  assert.equal((await call('bookings',{...form,court:'padel-1',...who()})).data.amount,0);
+  assert.equal((await promo({enabled:false,from,to,courts:null})).status,200);
+  assert.equal((await call('catalog')).data.promo,null);
+  assert.equal((await call('bookings',{...form,court:'badminton-1',...who()})).data.amount,50000);
+  assert.equal((await call('booking',undefined,free.token)).data.amount,0);
+});
+
+test('Promo gratis di mode demo: simulasi WhatsApp langsung booked',async t=>{
+  const {DB,call,form}=await fixture(true);t.after(()=>DB.close());
+  assert.equal((await call('admin/promo',{enabled:true,from:form.day,to:form.day,courts:null},'admin-key')).status,200);
+  const b=(await call('bookings',form)).data;
+  assert.equal(b.amount,0);
+  assert.equal((await call('demo/whatsapp',{},b.token)).data.state,'booked');
+});

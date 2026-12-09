@@ -51,3 +51,6 @@ textarea { width:100%; min-width:0; border:1px solid #bbc5d0; border-radius:7px;
 .rateFix { font-weight:750; text-decoration:underline; padding:0 }
 @media(max-width:660px) { .rateGrid { gap:6px }.rateGrid div { padding:8px }.rateGrid b { font-size:.92rem } }
 @media(max-width:660px) { .records .record-main { flex-basis:100% }.records .pill { margin-right:auto } }
+.promoCard { padding:18px; border:1px solid var(--line); border-radius:12px; background:white }
+.promoCard .between { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap }
+.promoCard p { margin:12px 0 0 }.promoCard p small { display:block; font-size:.82rem; color:var(--muted) }

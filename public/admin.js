@@ -1,4 +1,4 @@
-import { api, clock, dateLabel, esc, money, opt, today } from './common.js?v=20261209.7';
+import { api, clock, dateLabel, esc, money, opt, today } from './common.js?v=20261209.8';
 
 const $ = id => document.getElementById(id);
 const days = ['Minggu','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'];
@@ -8,6 +8,7 @@ const sections = {
   blocks: ['Slot terpakai','Tambah slot'],
   payments: ['Pembayaran menunggu konfirmasi','Muat ulang'],
   qris: ['QRIS pembayaran','Unggah QRIS'],
+  promo: ['Promo gratis','Atur gratis'],
 };
 let key, data, payments, tab='courts', revision=0;
 const editor=$('editor'), form=$('editForm');
@@ -58,6 +59,9 @@ function render() {
       esc(dateLabel(b.day))+' · '+clock(b.start)+'–'+clock(b.end)+' WIB</small>','pay',b.id,'Periksa',
       '<span class="pill'+(b.state==='review'?'':' wait')+'">'+(b.state==='review'?'Sudah bayar':'Belum bayar')+'</span>'));
     empty='Belum ada pembayaran menunggu konfirmasi.';
+  }else if(tab==='promo'){
+    $('entries').innerHTML=promoCard();
+    return;
   }else{
     $('entries').innerHTML=data.qris?'<figure class="qrisAdmin"><img src="'+esc(data.qris)+'" alt="QRIS yang tampil ke pelanggan"><figcaption>Tampil di halaman pembayaran dan dikirim lewat WhatsApp setelah nomor pelanggan terverifikasi.</figcaption></figure>'
       :'<p class="empty">QRIS belum diunggah. Pelanggan belum bisa membayar sampai gambar QRIS tersedia.</p>';
@@ -188,6 +192,46 @@ function rateForm(court) {
   wireRate();
   form.elements.rate.select();
 }
+// Free launch period by play date: inside it, WhatsApp verification books straight away without payment.
+function promoScope(p) {
+  if(!p.courts)return 'Semua lapangan';
+  return p.courts.map(id=>unit(id)?.name).filter(Boolean).join(', ') || 'Unit sudah tidak ada';
+}
+function promoCard() {
+  const p=data.promo,t=data.today;
+  if(!p)return '<p class="empty">Belum ada periode gratis. Semua booking melalui pembayaran QRIS seperti biasa.</p>';
+  const [label,tone]=!p.enabled?['Nonaktif',' off']:t>p.to?['Sudah berakhir',' off']:t<p.from?['Terjadwal',' wait']:['Sedang berlaku',''];
+  return '<div class="promoCard"><div class="between"><b>'+esc(dateLabel(p.from))+' s.d. '+esc(dateLabel(p.to))+'</b><span class="pill'+tone+'">'+label+'</span></div>'+
+    '<p><small>Berlaku untuk</small>'+esc(promoScope(p))+'</p>'+
+    '<p class="hint">Dihitung dari tanggal main. Booking dengan tanggal main di periode ini gratis: setelah verifikasi WhatsApp langsung terkonfirmasi tanpa pembayaran. '+
+    'Mulai '+esc(dateLabel(new Date(Date.parse(p.to)+86400000).toISOString().slice(0,10)))+' kembali bayar seperti biasa. Mengubah periode tidak mengubah booking yang sudah dibuat.</p></div>';
+}
+function promoForm() {
+  const p=data.promo || {enabled:true,from:data.today,to:data.today,courts:null};
+  edit('Atur promo gratis',
+    '<label>Status<select name="enabled">'+opt('1','Aktif')+opt('0','Nonaktif')+'</select></label>'+
+    '<div class="pair"><label>Gratis mulai<input type="date" name="from" required value="'+esc(p.from)+'"></label>'+
+    '<label>Gratis sampai<input type="date" name="to" required value="'+esc(p.to)+'"></label></div>'+
+    '<label>Berlaku untuk<select name="scope">'+opt('all','Semua lapangan')+opt('some','Pilih unit')+'</select></label>'+
+    '<fieldset class="weekdays" id="promoUnits"><legend>Unit yang gratis</legend>'+data.courts.map(c=>
+      '<label><input type="checkbox" name="courts" value="'+esc(c.id)+'"'+(p.courts?.includes(c.id)?' checked':'')+'>'+esc(c.name)+'</label>').join('')+'</fieldset>'+
+    '<p class="hint" id="promoNote"></p>',
+    'Simpan pengaturan gratis',fields=>{
+      const some=fields.get('scope')==='some',courts=fields.getAll('courts');
+      if(some&&!courts.length)throw new Error('Pilih minimal satu unit yang gratis.');
+      return call('promo',{enabled:fields.get('enabled')==='1',from:fields.get('from'),to:fields.get('to'),courts:some?courts:null});
+    },'Pengaturan gratis tersimpan.');
+  const f=form.elements;
+  f.enabled.value=p.enabled?'1':'0';f.scope.value=p.courts?'some':'all';
+  const note=()=>{
+    $('promoUnits').hidden=f.scope.value!=='some';f.to.min=f.from.value;
+    const next=f.to.value&&new Date(Date.parse(f.to.value)+86400000).toISOString().slice(0,10);
+    $('promoNote').textContent=f.enabled.value==='0'?'Nonaktif: semua booking baru melalui pembayaran seperti biasa.':
+      f.from.value&&f.to.value&&f.from.value<=f.to.value?'Tanggal main '+dateLabel(f.from.value)+' s.d. '+dateLabel(f.to.value)+' gratis. Mulai '+dateLabel(next)+' otomatis kembali bayar. Booking yang sudah dibuat tidak berubah.':
+      'Tanggal akhir tidak boleh sebelum tanggal mulai.';
+  };
+  f.enabled.onchange=f.scope.onchange=f.from.onchange=f.to.onchange=note;note();
+}
 function minutes(hhmm) {const [hour,minute]=hhmm.split(':').map(Number);return hour*60+minute}
 function blockForm() {
   edit('Tambah slot terpakai',
@@ -271,5 +315,6 @@ $('add').onclick=async()=>{
   if(tab==='courts')return courtForm();
   if(tab==='blocks')return blockForm();
   if(tab==='qris')return qrisForm();
+  if(tab==='promo')return promoForm();
   try{await refresh();message('Daftar pembayaran diperbarui.')}catch(e){message(e.message,true)}
 };
