@@ -1,4 +1,4 @@
-import { api, clock, dateLabel, esc, money, opt, today } from './common.js?v=20261209.14';
+import { api, clock, dateLabel, esc, money, opt, today } from './common.js?v=20261209.15';
 
 const $ = id => document.getElementById(id);
 const days = ['Minggu','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'];

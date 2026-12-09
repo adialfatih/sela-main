@@ -1,4 +1,4 @@
-import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261209.14';
+import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261209.15';
 const $ = id => document.getElementById(id);
 const paths = {
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
@@ -10,6 +10,9 @@ const paths = {
  court:'<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M12 5v14M5 9h3v6H5m14-6h-3v6h3"/>',
  voli:'<circle cx="12" cy="12" r="9"/><path d="m12 12 1-9m-1 9-8 4m8-4 7 6M7 4c1 3 2 5 5 8m8-6c-2 1-4 3-5 7m-5 8c0-3-1-5-3-7"/>',
  padel:'<ellipse cx="13.6" cy="9.4" rx="6.3" ry="7.5" transform="rotate(35 13.6 9.4)"/><path d="m9 15-6 7m8-14h.1m3 3h.1m2-5h.1"/>',
+ share:'<path d="M12 3v12M7.5 7.5 12 3l4.5 4.5"/><path d="M8 10H6.5A2.5 2.5 0 0 0 4 12.5v6A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5v-6a2.5 2.5 0 0 0-2.5-2.5H16"/>',
+ addBox:'<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M12 8.5v7m-3.5-3.5h7"/>',
+ phone:'<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
  badminton:'<path d="m5 15 5 4 11-13-2-3-3 1-3-2-3 2zm1 0-2 2a3 3 0 0 0 4 4l2-2M8 16l7-11m-5 12 8-10"/>'
 };
 function icon(name){return '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(paths[name]||paths.court)+'</svg>'}
@@ -271,3 +274,38 @@ $('mine').onclick=async()=>{
 load().catch(e=>{$('cards').textContent=e.message});
 
 window.addEventListener('pageshow',event=>{if(event.persisted)load().catch(e=>{$('cards').textContent=e.message})});
+
+// PWA: installable catalog. Outside the installed app, Chrome/Edge get an install popup (once per tab session);
+// iPhone/iPad get a bottom-right button and a popup explaining Share → Add to Home Screen in Safari.
+const install=$('install'),fab=$('installFab');
+const standalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+const ua=navigator.userAgent,isIOS=/iPad|iPhone|iPod/.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const isSafari=isIOS&&/Safari\//.test(ua)&&!/CriOS|FxiOS|EdgiOS|OPiOS|GSA\/|Instagram|FBAN|FBAV|Line\//.test(ua);
+let deferredInstall=null;
+if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));
+const firstTime=name=>{try{if(sessionStorage.getItem(name))return false;sessionStorage.setItem(name,'1')}catch{}return true};
+// Wait for the splash screen, and never cover a booking dialog the visitor already opened.
+const whenFree=fn=>setTimeout(()=>{if(!dialog.open&&!standalone())fn()},document.documentElement.classList.contains('splash')?2600:900);
+function openInstall(html){$('installPane').innerHTML=html;if(!install.open)install.showModal()}
+$('installClose').onclick=()=>install.close();
+install.onclick=e=>{if(e.target===install)install.close()};
+const appHead='<div class="installHead"><img src="/brand/icon-192.png" alt="" width="56" height="56"><div><h2 id="installTitle">Pasang aplikasi</h2><p>Cendana Sports Center di layar utama: buka jadwal dan booking lebih cepat, tanpa mengetik alamat.</p></div></div>';
+function iosGuide(){
+  const steps=(isSafari?[]:['<span class="stepIcon">'+icon('phone')+'</span><span>Buka halaman ini di <b>Safari</b>. Menu pasang aplikasi paling lengkap ada di Safari.</span>']).concat([
+    '<span class="stepIcon">'+icon('share')+'</span><span>Ketuk tombol <b>Bagikan</b> di bar Safari (bawah layar di iPhone, atas di iPad).</span>',
+    '<span class="stepIcon">'+icon('addBox')+'</span><span>Geser ke bawah, lalu pilih <b>Tambah ke Layar Utama</b> (Add to Home Screen).</span>',
+    '<span class="stepIcon">'+icon('check')+'</span><span>Ketuk <b>Tambah</b>. Ikon Cendana muncul di layar utama, buka aplikasi dari ikon itu.</span>']);
+  openInstall(appHead+'<ol class="installSteps">'+steps.map(t=>'<li>'+t+'</li>').join('')+'</ol><button type="button" class="action full" id="installOk">Mengerti</button>');
+  $('installOk').onclick=()=>install.close();
+}
+function installCard(){
+  if(!deferredInstall)return;
+  openInstall(appHead+'<button type="button" class="action full" id="installNow">'+icon('addBox')+' Pasang sekarang</button><button type="button" class="light full" id="installLater">Nanti saja</button>');
+  $('installLater').onclick=()=>install.close();
+  $('installNow').onclick=async()=>{const prompt=deferredInstall;deferredInstall=null;install.close();prompt.prompt();try{await prompt.userChoice}catch{}};
+}
+if(!standalone()){
+  if(isIOS){fab.hidden=false;fab.onclick=iosGuide;if(firstTime('csc-install'))whenFree(iosGuide)}
+  addEventListener('beforeinstallprompt',event=>{event.preventDefault();deferredInstall=event;if(firstTime('csc-install'))whenFree(installCard)});
+}
+addEventListener('appinstalled',()=>{deferredInstall=null;fab.hidden=true;if(install.open)install.close()});

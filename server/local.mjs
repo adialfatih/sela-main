@@ -8,7 +8,7 @@ import { api } from './api.mjs';
 export const root = fileURLToPath(new URL('../',import.meta.url));
 const publicDir=resolve(root,'public');
 const catalog=JSON.parse(readFileSync(resolve(publicDir,'katalog/katalog.json')));
-export const types={'.html':'text/html; charset=utf-8','.webp':'image/webp','.woff2':'font/woff2','.txt':'text/plain; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.json':'application/json'};
+export const types={'.html':'text/html; charset=utf-8','.webp':'image/webp','.woff2':'font/woff2','.txt':'text/plain; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.json':'application/json','.png':'image/png','.webmanifest':'application/manifest+json'};
 export function connect(filename) {
   if(filename!==':memory:')mkdirSync(dirname(filename),{recursive:true});
   const sqlite=new DatabaseSync(filename);
