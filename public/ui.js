@@ -1,4 +1,4 @@
-import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261209.10';
+import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261209.11';
 const $ = id => document.getElementById(id);
 const paths = {
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
@@ -35,6 +35,9 @@ function bindActions(id,fn){$(id).onclick=async e=>{const btn=e.currentTarget;bt
 // Free launch period (by play date) from the catalog; the server decides the final price when the booking is made.
 const freeOn=(court,day)=>{const p=data?.promo;return !!p&&day>=p.from&&day<=p.to&&(!p.courts||p.courts.includes(court))};
 const shortDate=d=>new Date(d+'T12:00:00+07:00').toLocaleDateString('id-ID',{day:'numeric',month:'short',timeZone:'Asia/Jakarta'});
+const longDate=d=>new Date(d+'T12:00:00+07:00').toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Jakarta'});
+// Promo running today and covering every given unit (e.g. all units of a sport, or all active units).
+const promoNow=courts=>{const p=data?.promo;return !!p&&p.from<=data.today&&data.today<=p.to&&courts.length>0&&courts.every(c=>!p.courts||p.courts.includes(c.id))};
 function freeUntil(courts){
  const p=data?.promo;if(!p)return null;
  const first=p.from>data.today?p.from:data.today,last=p.to<data.lastDay?p.to:data.lastDay;
@@ -54,7 +57,7 @@ function cards(updateFilters=true){
  const matched=active.filter(s=>(filter==='all'||s.id===filter)&&(s.name.toLowerCase().includes(query)||data.courts.some(c=>c.sport===s.id&&c.name.toLowerCase().includes(query))));
  $('cards').innerHTML=matched.map(s=>{
  const courts=data.courts.filter(c=>c.sport===s.id),rate=Math.min(...courts.map(c=>c.rate));
- return '<article class="card" data-sport="'+esc(s.id)+'"><div class="cardPic"><img src="/katalog/'+esc(s.image)+'" alt="'+esc(s.alt)+'"><span class="unitTag">'+icon('court')+courts.length+' unit</span></div><div class="cardBody"><div class="cardTitle"><h3>'+esc(s.name)+'</h3><span>'+icon(s.id)+'</span></div><div class="price">Mulai <strong>'+money(rate)+'</strong> / jam'+(freeUntil(courts)?'<span class="freeTag">Gratis s.d. '+esc(shortDate(freeUntil(courts)))+'</span>':'')+'</div><div class="cardActions"><button class="cardBtn" data-view="'+esc(s.id)+'" aria-label="Lihat jadwal '+esc(s.name)+'">'+icon('calendar')+' Lihat jadwal</button><button class="cardBtn book" data-open="'+esc(s.id)+'" aria-label="Booking '+esc(s.name)+'">'+icon('ticket')+' Booking</button></div></div></article>'}).join('')||'<p class="empty">Lapangan tidak ditemukan.</p>';
+ return '<article class="card" data-sport="'+esc(s.id)+'"><div class="cardPic"><img src="/katalog/'+esc(s.image)+'" alt="'+esc(s.alt)+'"><span class="unitTag">'+icon('court')+courts.length+' unit</span></div><div class="cardBody"><div class="cardTitle"><h3>'+esc(s.name)+'</h3><span>'+icon(s.id)+'</span></div><div class="price">'+(promoNow(courts)?'<strong class="freePrice">Gratis sampai '+esc(longDate(data.promo.to))+'</strong>':'Mulai <strong>'+money(rate)+'</strong> / jam'+(freeUntil(courts)?'<span class="freeTag">Gratis s.d. '+esc(shortDate(freeUntil(courts)))+'</span>':''))+'</div><div class="cardActions"><button class="cardBtn" data-view="'+esc(s.id)+'" aria-label="Lihat jadwal '+esc(s.name)+'">'+icon('calendar')+' Lihat jadwal</button><button class="cardBtn book" data-open="'+esc(s.id)+'" aria-label="Booking '+esc(s.name)+'">'+icon('ticket')+' Booking</button></div></div></article>'}).join('')||'<p class="empty">Lapangan tidak ditemukan.</p>';
 }
 async function load(){
  data=await api('catalog');
@@ -126,7 +129,15 @@ arena.addEventListener('pointerleave',()=>{arena.style.removeProperty('--px');ar
 $('close').onclick=()=>dialog.close();
 dialog.onclose=()=>{clearInterval(poll);revision++};
 dialog.onclick=e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()}};
-$('guide').onclick=()=>show('Panduan','<h2>Cara booking</h2><ol><li><p>Pilih unit, tanggal (hari ini sampai 6 hari ke depan), dan jam bermain hingga 4 jam. Satu nomor dan satu perangkat hanya bisa booking sekali per tanggal.</p></li><li><p>Isi nama dan nomor WhatsApp, lalu kirim kode dari nomor tersebut dalam 5 menit.</p></li><li><p>Scan QRIS dan bayar tepat sesuai nominal (termasuk kode unik) dalam 15 menit, lalu tekan Saya sudah bayar.'+(data?.promo?' Selama promo gratis ('+esc(shortDate(data.promo.from))+'–'+esc(shortDate(data.promo.to))+', dihitung dari tanggal main), langkah ini dilewati dan booking langsung terkonfirmasi setelah verifikasi WhatsApp.':'')+'</p></li><li><p>Admin mencocokkan pembayaran dan mengirim konfirmasi ke WhatsApp. Booking tersimpan di Booking saya.</p></li></ol>');
+$('guide').onclick=()=>{
+ const steps=['Pilih unit, tanggal (hari ini sampai 6 hari ke depan), dan jam bermain hingga 4 jam. Satu nomor dan satu perangkat hanya bisa booking sekali per tanggal.',
+  'Isi nama dan nomor WhatsApp, lalu kirim kode dari nomor tersebut dalam 5 menit.'];
+ // During a free period for every unit the payment steps disappear from the guide.
+ if(promoNow(data?.courts||[]))steps.push('<b>Verifikasi otomatis.</b> Booking langsung terkonfirmasi setelah kode WhatsApp terkirim, tanpa pembayaran. Gratis sampai '+esc(longDate(data.promo.to))+'.');
+ else steps.push('Scan QRIS dan bayar tepat sesuai nominal (termasuk kode unik) dalam 15 menit, lalu tekan Saya sudah bayar.'+(data?.promo?' Selama promo gratis ('+esc(shortDate(data.promo.from))+'–'+esc(shortDate(data.promo.to))+', dihitung dari tanggal main) untuk '+esc(data.promo.courts?data.courts.filter(c=>data.promo.courts.includes(c.id)).map(c=>c.name).join(', '):'semua lapangan')+', langkah ini dilewati dan booking langsung terkonfirmasi setelah verifikasi WhatsApp.':''),
+  'Admin mencocokkan pembayaran dan mengirim konfirmasi ke WhatsApp. Booking tersimpan di Booking saya.');
+ show('Panduan','<h2>Cara booking</h2><ol>'+steps.map(t=>'<li><p>'+t+'</p></li>').join('')+'</ol>');
+};
 $('footGuide').onclick=()=>$('guide').click();
 // Bookable dates only (today … lastDay), as tiles: native date pickers ignore max on some phones.
 function dayPicker(){
