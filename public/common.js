@@ -7,6 +7,6 @@ export const opt = (value,label) => '<option value="'+esc(value)+'">'+esc(label)
 export async function api(path,{body,token}={}){
  const response=await fetch('/api/'+path,{method:body?'POST':'GET',headers:{...(body&&{'Content-Type':'application/json'}),...(token&&{Authorization:'Bearer '+token})},...(body&&{body:JSON.stringify(body)})});
  const result=await response.json();
- if(!response.ok)throw new Error(result.error||'Permintaan gagal. Coba lagi.');
+ if(!response.ok)throw Object.assign(new Error(result.error||'Permintaan gagal. Coba lagi.'),{status:response.status});
  return result;
 }

@@ -187,9 +187,13 @@ export async function api(request, env, catalog, ctx) {
       if (post) {
         // Reverse OTP: the page shows a code; the admin sends it from a registered WhatsApp number.
         requireValue(/^\d{8,15}$/.test(env.WA_NUMBER || "") && env.WA_WEBHOOK_KEY,503,"Login WhatsApp belum dapat dipakai. Gunakan kunci admin.");
+        const phone=phoneNumber(body.phone);
+        requireValue(/^62[1-9]\d{7,12}$/.test(phone),400,"Masukkan nomor WhatsApp Indonesia.");
+        // The code is only shown to registered admin numbers.
+        requireValue(await one("SELECT id FROM admins WHERE phone=?",phone),404,"Nomor WhatsApp ini tidak terdaftar sebagai admin.");
         await run("DELETE FROM admin_sessions WHERE expires<=?",now);
         const token=uid(), otp="SMA-"+uid().slice(0,12).toUpperCase();
-        await run("INSERT INTO admin_sessions(id,secret,otp,admin,expires) VALUES(?,?,?,NULL,?)",uid(),await sha256(token),otp,now+ADMIN_LOGIN_MS);
+        await run("INSERT INTO admin_sessions(id,secret,otp,admin,expires,phone) VALUES(?,?,?,NULL,?,?)",uid(),await sha256(token),otp,now+ADMIN_LOGIN_MS,phone);
         return json({token,otp,waNumber:env.WA_NUMBER,expires:now+ADMIN_LOGIN_MS},201);
       }
       const token=(request.headers.get("Authorization") || "").replace(/^Bearer /,"");
@@ -265,9 +269,11 @@ export async function api(request, env, catalog, ctx) {
       if (!from || !text) await reply(400,"Data pengirim atau isi pesan tidak terbaca (field: "+Object.keys(body).join(",")+").",
         "❌ Verifikasi gagal: pesan kamu tidak terbaca. Kirim ulang kode verifikasi persis seperti yang tampil di aplikasi Cendana Sports Center.");
       if (text.startsWith("SMA-")) {
-        const login=await one("SELECT id,admin,expires FROM admin_sessions WHERE otp=?",text);
+        const login=await one("SELECT id,admin,expires,phone FROM admin_sessions WHERE otp=?",text);
         if (!login || (!login.admin && login.expires<=now)) await reply(404,"Kode login admin tidak dikenal atau kedaluwarsa.",
           "❌ Login admin gagal: kode tidak dikenali atau sudah kedaluwarsa. Buka lagi halaman Area pengelola dan kirim kode yang baru.");
+        if (login.phone && login.phone!==from) await reply(403,"Nomor pengirim berbeda dengan nomor login.",
+          "❌ Login admin gagal: kode ini dibuat untuk nomor WhatsApp lain. Kirim kode dari nomor yang kamu masukkan di halaman login.");
         const admin=await one("SELECT id,name FROM admins WHERE phone=?",from);
         if (!admin) await reply(403,"Nomor pengirim bukan admin terdaftar.",
           "❌ Login admin gagal: nomor WhatsApp ini belum terdaftar sebagai admin Cendana Sports Center. Minta superadmin untuk mendaftarkan nomormu.");

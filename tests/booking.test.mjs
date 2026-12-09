@@ -343,12 +343,15 @@ test('Superadmin mengelola admin; admin login lewat WhatsApp dan tidak bisa memb
   assert.equal((await call('admin/manage',undefined,'admin-key')).data.role,'super');
 
   // Reverse OTP: unregistered numbers and unknown codes are refused, the registered number logs in.
-  const login=(await call('admin-login',{})).data;
+  assert.equal((await call('admin-login',{phone:'12'})).status,400);
+  const unknown=await call('admin-login',{phone:form.phone});
+  assert.equal(unknown.status,404);assert.match(unknown.data.error,/tidak terdaftar sebagai admin/);
+  const login=(await call('admin-login',{phone:'+62 813-7777-0001'})).data;
   assert.match(login.otp,/^SMA-[0-9A-F]{12}$/);assert.equal(login.waNumber,env.WA_NUMBER);
   assert.equal((await call('admin-login',undefined,login.token)).data.state,'wait');
   assert.equal((await call('admin/manage',undefined,login.token)).status,403);
   assert.equal((await call('webhooks/whatsapp',{from:form.phone,text:login.otp},'wa-key')).status,403);
-  assert.equal(last().nomor,'6281234567890');assert.match(last().teks,/belum terdaftar sebagai admin/);
+  assert.equal(last().nomor,'6281234567890');assert.match(last().teks,/dibuat untuk nomor WhatsApp lain/);
   assert.equal((await call('webhooks/whatsapp',{from:'081377770001',text:'SMA-000000000000'},'wa-key')).status,404);
   assert.match(last().teks,/tidak dikenali atau sudah kedaluwarsa/);
   assert.equal((await call('admin-login',undefined,login.token)).data.state,'wait');
@@ -368,11 +371,11 @@ test('Superadmin mengelola admin; admin login lewat WhatsApp dan tidak bisa memb
   assert.equal((await call('admin/admins/remove',{id:list[0].id},login.token)).status,403);
 
   // Expired login codes cannot be used; removing an admin or logging out ends the session.
-  const stale=(await call('admin-login',{})).data;
+  const stale=(await call('admin-login',{phone:'081377770001'})).data;
   DB.prepare('UPDATE admin_sessions SET expires=1 WHERE otp=?').bind(stale.otp).run();
   assert.equal((await call('webhooks/whatsapp',{from:'081377770001',text:stale.otp},'wa-key')).status,404);
   assert.equal((await call('admin-login',undefined,stale.token)).data.state,'expired');
-  const second=(await call('admin-login',{})).data;
+  const second=(await call('admin-login',{phone:'081377770001'})).data;
   await call('webhooks/whatsapp',{from:'081377770001',text:second.otp},'wa-key');
   assert.equal((await call('admin/logout',{},second.token)).status,200);
   assert.equal((await call('admin/manage',undefined,second.token)).status,403);

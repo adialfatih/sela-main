@@ -1,4 +1,4 @@
-import { api, clock, dateLabel, esc, money, opt, today } from './common.js?v=20261209.9';
+import { api, clock, dateLabel, esc, money, opt, today } from './common.js?v=20261209.10';
 
 const $ = id => document.getElementById(id);
 const days = ['Minggu','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'];
@@ -109,14 +109,34 @@ function enter() {
   stopWa();$('gate').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;message('');
 }
 function stopWa() {clearInterval(waTimer);waTimer=null;$('waStep').hidden=true;$('waStep').replaceChildren();$('waLogin').hidden=false}
-// Reverse OTP: show a code, the admin sends it from a WhatsApp number the superadmin registered.
-$('waLogin').onclick=async()=>{
-  const button=$('waLogin'),step=$('waStep');
-  button.disabled=true;message('');
-  let login;
-  try{login=await api('admin-login',{body:{}})}catch(e){message(e.message,true);button.disabled=false;return}
-  button.disabled=false;button.hidden=true;step.hidden=false;
-  step.innerHTML='<p>Kirim kode berikut dari nomor WhatsApp yang sudah didaftarkan superadmin.</p><div class="info otp">'+esc(login.otp)+'</div>'+
+// Reverse OTP: the admin enters a registered WhatsApp number first; only then is a code shown, to be sent from that number.
+$('waLogin').onclick=()=>{
+  const step=$('waStep');
+  message('');$('waLogin').hidden=true;step.hidden=false;
+  step.innerHTML='<form id="waPhone"><label>Nomor WhatsApp admin<input name="phone" type="tel" inputmode="tel" autocomplete="tel" required placeholder="08…"></label>'+
+    '<button type="submit" class="action full">Lanjut</button><button type="button" class="waBtn full" id="waCancel">Batal</button></form>';
+  $('waCancel').onclick=stopWa;
+  const phoneForm=$('waPhone');phoneForm.elements.phone.focus();
+  phoneForm.onsubmit=async event=>{
+    event.preventDefault();
+    const button=phoneForm.querySelector('[type=submit]');
+    button.disabled=true;message('');
+    let login;
+    try{login=await api('admin-login',{body:{phone:phoneForm.elements.phone.value}})}
+    catch(e){
+      if(e.status===404){
+        // Not a registered admin number: back to the public catalog.
+        stopWa();$('waLogin').disabled=true;message(e.message+' Kembali ke katalog…',true);
+        setTimeout(()=>location.replace('/'),2000);return;
+      }
+      message(e.message,true);button.disabled=false;return;
+    }
+    showCode(login);
+  };
+};
+function showCode(login) {
+  const step=$('waStep');
+  step.innerHTML='<p>Nomor terdaftar. Kirim kode berikut dari nomor WhatsApp tersebut.</p><div class="info otp">'+esc(login.otp)+'</div>'+
     '<p class="hint">Sisa waktu <b id="waLeft"></b> · menunggu WhatsApp…</p>'+
     '<a class="action full" target="_blank" rel="noopener" href="https://wa.me/'+encodeURIComponent(login.waNumber)+'?text='+encodeURIComponent(login.otp)+'">Kirim kode via WhatsApp</a>'+
     '<button type="button" class="waBtn full" id="waCancel">Batal</button>';
@@ -139,7 +159,7 @@ $('waLogin').onclick=async()=>{
       }
     }catch(e){if(waTimer)message(e.message,true)}finally{checking=false}
   },1000);
-};
+}
 (async()=>{
   const saved=sessionStorage.getItem(SESSION);
   if(!saved)return;

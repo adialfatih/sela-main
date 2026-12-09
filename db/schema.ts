@@ -44,4 +44,6 @@ export const admins = sqliteTable("admins", {
 export const adminSessions = sqliteTable("admin_sessions", {
   id: text().primaryKey(), secret: text().notNull().unique(), otp: text().notNull().unique(),
   admin: text().references(() => admins.id, { onDelete: "cascade" }), expires: integer().notNull(),
+  // The registered number the login code was issued for; only that number may send it.
+  phone: text(),
 }, (t) => [index("admin_sessions_admin").on(t.admin)]);
