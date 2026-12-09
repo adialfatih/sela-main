@@ -231,3 +231,20 @@ button:active:not(:disabled),.lime:active { transform:translateY(1px) }
 .dayRow input:checked+span small { color:var(--ink) }
 .dayRow input:focus-visible+span { outline:3px solid #527dff; outline-offset:2px }
 @media (max-width:660px) { dialog .dayRow { margin-inline:0; padding-inline:0; -webkit-mask-image:none; mask-image:none } }
+/* Brand Cendana Sports Center: logo di /brand/logo.svg (ganti file itu saat logo final di-ACC). */
+.brand { font-style:normal; letter-spacing:0; gap:10px }
+.brand .logo { width:40px; height:40px; object-fit:contain; flex:none }
+.brandName { display:flex; flex-direction:column; font-size:1.3rem; font-weight:900; letter-spacing:-.01em; line-height:1 }
+.brandName small { font-size:.52em; font-weight:700; letter-spacing:.2em; margin-top:3px; color:var(--muted) }
+.foot .wordmark { font-size:.95rem; font-style:normal; letter-spacing:.04em }
+@media(max-width:660px) { .brand .logo { width:34px; height:34px }.brandName { font-size:1.1rem } }
+/* Splash: tampil sekali per tab (sessionStorage), muncul lagi setelah tab ditutup dan dibuka ulang. */
+#splash { display:none }
+.splash #splash { display:grid; place-content:center; justify-items:center; gap:20px; position:fixed; inset:0; z-index:1000; background:var(--ink); color:#fff; text-align:center; transition:opacity .5s ease }
+.splash body { overflow:hidden }
+.splash-out #splash { opacity:0; pointer-events:none }
+#splash img { width:min(128px,34vw); height:auto; aspect-ratio:1; object-fit:contain }
+#splash p { margin:0; padding:0 24px; font-size:clamp(1.05rem,4.6vw,1.5rem); font-weight:900; letter-spacing:.14em }
+@media(prefers-reduced-motion:no-preference) {
+  .splash #splash img { animation:mark .7s var(--ease) both }.splash #splash p { animation:rise .6s .25s var(--ease) both }
+}

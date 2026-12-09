@@ -1,4 +1,4 @@
-import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261209.4';
+import { esc, money, clock, dateLabel, today, opt, api } from './common.js?v=20261209.5';
 const $ = id => document.getElementById(id);
 const paths = {
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
@@ -226,7 +226,7 @@ function receipt(b,token){
  }
  if(b.state==='wa')step.innerHTML='<p>Kirim kode berikut dari nomor WhatsApp yang didaftarkan.</p><div class="info otp">'+esc(b.otp)+'</div><p class="hint">Sisa waktu <b id="remaining"></b></p>';
  else if(b.state==='payment'){
-  step.innerHTML=(b.qris?'<figure class="qris"><img src="'+esc(b.qris)+'" alt="Kode QRIS pembayaran"><figcaption><a href="'+esc(b.qris)+'" download="qris-sela-main">Simpan gambar QRIS</a></figcaption></figure>':'')+
+  step.innerHTML=(b.qris?'<figure class="qris"><img src="'+esc(b.qris)+'" alt="Kode QRIS pembayaran"><figcaption><a href="'+esc(b.qris)+'" download="qris-cendana-sports-center">Simpan gambar QRIS</a></figcaption></figure>':'')+
    '<div class="payAmount"><small>Bayar tepat</small><div class="between"><b>'+amountMarkup(b)+'</b><button type="button" id="copyAmount" class="copyBtn">Salin</button></div>'+
    (b.code?'<small>'+money(b.price)+' + kode unik '+b.code+'. Nominal harus persis agar mudah dicocokkan.</small>':'')+'</div>'+
    (b.instructions?'<p style="white-space:pre-line">'+esc(b.instructions)+'</p>':'')+'<p class="hint">Sisa waktu bayar <b id="remaining"></b></p>';

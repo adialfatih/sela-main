@@ -107,7 +107,7 @@ export async function api(request, env, catalog, ctx) {
   }
   async function notifyPayment(id, origin) {
     const b = await one(orderSelect+" WHERE b.id=?",id), qris = await qrisFile();
-    return sendWhatsApp(env, b.phone, "✅ Verifikasi berhasil! Silakan kembali ke aplikasi Sela Main untuk melanjutkan pembayaran.\n\nHalo "+b.name+", booking *"+b.id+"*:\n"+slotText(b)+
+    return sendWhatsApp(env, b.phone, "✅ Verifikasi berhasil! Silakan kembali ke aplikasi Cendana Sports Center untuk melanjutkan pembayaran.\n\nHalo "+b.name+", booking *"+b.id+"*:\n"+slotText(b)+
       "\n\nSilakan bayar tepat *"+rupiah(b.amount)+"* ("+rupiah(b.amount-b.code)+" + kode unik "+b.code+")"+(qris ? " dengan scan QRIS terlampir" : "")+
       " dalam 15 menit. Nominal yang persis sama memudahkan kami mencocokkan pembayaranmu.\n\nSetelah membayar, tekan *Saya sudah bayar* di halaman booking.", qris && origin+qris);
   }
@@ -218,10 +218,10 @@ export async function api(request, env, catalog, ctx) {
         throw new ApiError(status,message);
       };
       if (!from || !text) await reply(400,"Data pengirim atau isi pesan tidak terbaca (field: "+Object.keys(body).join(",")+").",
-        "❌ Verifikasi gagal: pesan kamu tidak terbaca. Kirim ulang kode verifikasi persis seperti yang tampil di aplikasi Sela Main.");
+        "❌ Verifikasi gagal: pesan kamu tidak terbaca. Kirim ulang kode verifikasi persis seperti yang tampil di aplikasi Cendana Sports Center.");
       const b=await one(orderSelect+" WHERE b.otp=? AND b.demo=0",text);
       if (!b) await reply(404,"Kode verifikasi tidak dikenal.",
-        "❌ Verifikasi gagal: kode *"+text.slice(0,20)+"* tidak dikenali. Pastikan kode yang dikirim sama persis dengan yang tampil di aplikasi Sela Main.");
+        "❌ Verifikasi gagal: kode *"+text.slice(0,20)+"* tidak dikenali. Pastikan kode yang dikirim sama persis dengan yang tampil di aplikasi Cendana Sports Center.");
       if (b.phone!==from) await reply(404,"Nomor pengirim tidak cocok dengan nomor booking.",
         "❌ Verifikasi gagal: nomor WhatsApp ini berbeda dengan nomor yang diisi saat booking. Kirim kode dari nomor yang kamu daftarkan, atau buat booking baru dengan nomor ini.");
       if (b.state==="wa") {
@@ -229,11 +229,11 @@ export async function api(request, env, catalog, ctx) {
         Object.assign(b,await one("SELECT state,expires FROM bookings WHERE id=?",b.id));
       }
       if (b.state==="booked" || (["payment","review"].includes(b.state) && b.expires>now)) {
-        await background(sendWhatsApp(env,from,"✅ Nomor ini sudah terverifikasi untuk booking *"+b.id+"*. Silakan kembali ke aplikasi Sela Main untuk melanjutkan."));
+        await background(sendWhatsApp(env,from,"✅ Nomor ini sudah terverifikasi untuk booking *"+b.id+"*. Silakan kembali ke aplikasi Cendana Sports Center untuk melanjutkan."));
         return json({accepted:true});
       }
       await reply(409,"Waktu verifikasi habis.",
-        "⌛ Verifikasi gagal: waktu verifikasi 5 menit untuk booking *"+b.id+"* sudah habis dan slot dilepas. Silakan buat booking baru di aplikasi Sela Main.");
+        "⌛ Verifikasi gagal: waktu verifikasi 5 menit untuk booking *"+b.id+"* sudah habis dan slot dilepas. Silakan buat booking baru di aplikasi Cendana Sports Center.");
     }
     if (post && (path==="/api/webhooks/payment" || path==="/api/admin/confirm")) {
       const b=await one("SELECT * FROM bookings WHERE id=? AND demo=0",String(body.id || ""));
